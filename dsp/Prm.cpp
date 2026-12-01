@@ -3,6 +3,7 @@
 #include "Prm.h"
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -108,20 +109,23 @@ std::string patchWrite(const Program &p)
 bool presetParse(const char *text, size_t len, PatchPreset &p)
 {
     presetInit(p);
+    struct Field {
+        const char *key;
+        int *value, hi;
+    };
+    const Field fields[3] = {{"UPPER", &p.upper, PRESET_NONE}, {"LOWER", &p.lower, PRESET_NONE}, {"KEYMODE", &p.keyMode, NKEYMODE - 1}};
     int found = 0;
     for (const Record &r : records(text, len)) {
-        int v = 0;
-        const bool isNumber = number(r.value, v);
-        if (r.key == "PATPRE_NAME")
+        if (r.key == "PATPRE_NAME") {
             nameInto(p.name, PRESET_NAME_LEN, r.value);
-        else if (r.key == "UPPER" && isNumber && v >= 0 && v <= PRESET_NONE)
-            p.upper = v;
-        else if (r.key == "LOWER" && isNumber && v >= 0 && v <= PRESET_NONE)
-            p.lower = v;
-        else if (r.key == "KEYMODE" && isNumber && v >= 0 && v < NKEYMODE)
-            p.keyMode = v;
-        else
+            found++;
             continue;
+        }
+        int v = 0;
+        const Field *f = std::find_if(fields, fields + 3, [&r](const Field &x) { return r.key == x.key; });
+        if (f == fields + 3 || !number(r.value, v) || v < 0 || v > f->hi)
+            continue;
+        *f->value = v;
         found++;
     }
     return found > 0;

@@ -346,15 +346,15 @@ void drawKey(Graphics &g, Rectangle<float> r, bool lit, bool down, bool over)
         g.fillRoundedRectangle(face.reduced(face.getWidth() * 0.12f), rad);
         g.setColour(Colour(0xffa83d0b));
         g.drawRoundedRectangle(face, rad, 1.0f);
-    } else {
-        g.setGradientFill(ColourGradient(over ? Colour(0xffe8ecef) : Colour(0xffdce1e5), 0.0f, face.getY(), Colour(0xff9da5ac), 0.0f,
-                                         face.getBottom(), false));
-        g.fillRoundedRectangle(face, rad);
-        g.setColour(Colours::white.withAlpha(0.45f));
-        g.drawLine(face.getX() + rad, face.getY() + 1.2f, face.getRight() - rad, face.getY() + 1.2f, 1.2f);
-        g.setColour(Colour(0xff5d646a));
-        g.drawRoundedRectangle(face, rad, 1.0f);
+        return;
     }
+    g.setGradientFill(ColourGradient(over ? Colour(0xffe8ecef) : Colour(0xffdce1e5), 0.0f, face.getY(), Colour(0xff9da5ac), 0.0f,
+                                     face.getBottom(), false));
+    g.fillRoundedRectangle(face, rad);
+    g.setColour(Colours::white.withAlpha(0.45f));
+    g.drawLine(face.getX() + rad, face.getY() + 1.2f, face.getRight() - rad, face.getY() + 1.2f, 1.2f);
+    g.setColour(Colour(0xff5d646a));
+    g.drawRoundedRectangle(face, rad, 1.0f);
 }
 
 void drawLed(Graphics &g, Point<float> c, float size, float level)
@@ -524,7 +524,7 @@ void drawWaveIcon(Graphics &g, Rectangle<float> r, int shape, float thick)
         break;
     case IC_SQUARE:
     case IC_PULSE: {
-        const float w = shape == IC_SQUARE ? 0.25f : 0.07f;
+        const float w = shape == IC_SQUARE ? 0.25f : 0.1f;
         p.startNewSubPath(x0, y1);
         p.lineTo(x0, y0);
         p.lineTo(x0 + (x1 - x0) * (w * 2.0f), y0);

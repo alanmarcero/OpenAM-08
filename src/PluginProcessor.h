@@ -93,7 +93,8 @@ public:
     /* the user's patches: .PRM files in Documents/OpenAM-08/Patches (and its folders), after the factory bank */
     std::vector<am::Program> userPrograms;          /* (swapped under progLock: a program change reads it on the audio thread) */
     std::vector<juce::File> userFiles;
-    static juce::File patchFolder();
+    juce::File patchFolder() const { return patches; }
+    void setPatchFolder(const juce::File &folder);   /* (another folder, read at once: the import test's) */
     void loadUserPrograms();
     void rescanUser();                               /* the folder read again (after an import): the sounds playing keep their places */
     int writeProgram(const juce::String &name);      /* WRITE: the edited part's sound as a .PRM; its program number, -1: not saved */
@@ -105,6 +106,7 @@ public:
 
 private:
     am::Engine engine;
+    juce::File patches;
     juce::RangedAudioParameter *params[am::NPARAM] = {};
     std::atomic<float> *raw[am::NPARAM] = {};
     int16_t sent[am::NPARAM] = {};

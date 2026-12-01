@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (FAKE5), AM-08 changes Alan Marcero */
 #include "Params.h"
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -128,7 +129,7 @@ int osc2Semitones(int v)
                 t[at++] = (int8_t)(s - 36);
         return t;
     }();
-    return table[(size_t)(v < 0 ? 0 : v > 255 ? 255 : v)];
+    return table[(size_t)std::clamp(v, 0, 255)];
 }
 
 void paramText(int p, int v, char *out, int n)
@@ -136,7 +137,7 @@ void paramText(int p, int v, char *out, int n)
     static const char *const NOTES[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
     const ParamDef &d = paramDef(p);
     const size_t len = (size_t)n;
-    v = v < d.lo ? d.lo : v > d.hi ? d.hi : v;
+    v = std::clamp(v, d.lo, d.hi);
     switch (d.kind) {
     case K_CHOICE: std::snprintf(out, len, "%s", d.choice[v]); return;
     case K_SIGNED: std::snprintf(out, len, v > 0 ? "+%d" : "%d", v); return;
@@ -148,10 +149,11 @@ void paramText(int p, int v, char *out, int n)
     case K_RANGE2: {
         const int s = osc2Semitones(v), oct = (s + 36 + 6) / 12;   /* the nearest footage: 0 = 64' */
         const int rest = s - (oct - 3) * 12;
-        if (rest == 0)
+        if (rest == 0) {
             std::snprintf(out, len, "%s", RANGE[oct]);
-        else
-            std::snprintf(out, len, "%s %+d", RANGE[oct > 5 ? 5 : oct], rest);
+            return;
+        }
+        std::snprintf(out, len, "%s %+d", RANGE[std::min(oct, NRANGE - 1)], rest);
         return;
     }
     case K_NUM:

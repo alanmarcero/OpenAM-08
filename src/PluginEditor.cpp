@@ -73,9 +73,9 @@ public:
     }
     void mouseWheelMove(const juce::MouseEvent &e, const juce::MouseWheelDetails &w) override
     {
-        const int d = w.deltaY > 0 ? 1 : w.deltaY < 0 ? -1 : 0;
-        if (d == 0)
+        if (std::abs(w.deltaY) < 1e-6f)
             return;
+        const int d = w.deltaY > 0 ? 1 : -1;
         const int span = def().hi - def().lo;
         param()->beginChangeGesture();
         set(get() + d * (span > 32 && !e.mods.isShiftDown() ? 4 : 1));
@@ -318,13 +318,10 @@ public:
 private:
     void send()
     {
+        auto m = juce::MidiMessage::controllerEvent(1, 1, (int)std::lround(value * 127.0f));
         if (pitch)
-            panel.proc.uiMidi.addMessageToQueue(
-                juce::MidiMessage::pitchWheel(1, juce::jlimit(0, 16383, (int)std::lround(value * 16383.0f)))
-                    .withTimeStamp(juce::Time::getMillisecondCounterHiRes() * 0.001));
-        else
-            panel.proc.uiMidi.addMessageToQueue(
-                juce::MidiMessage::controllerEvent(1, 1, (int)std::lround(value * 127.0f)).withTimeStamp(juce::Time::getMillisecondCounterHiRes() * 0.001));
+            m = juce::MidiMessage::pitchWheel(1, juce::jlimit(0, 16383, (int)std::lround(value * 16383.0f)));
+        panel.proc.uiMidi.addMessageToQueue(m.withTimeStamp(juce::Time::getMillisecondCounterHiRes() * 0.001));
         repaint();
     }
     Panel &panel;
@@ -373,8 +370,6 @@ private:
 const int LFO_ICONS[NLFOWAVE] = {IC_SINE, IC_TRI, IC_RSAW, IC_SQUARE, -1, IC_NOISE};
 const int VCO1_ICONS[NOSC1WAVE] = {IC_SINE, IC_TRI, IC_SAW, IC_PULSE, IC_SQUARE, IC_NOISE};
 const int VCO2_ICONS[NOSC2WAVE] = {IC_SINE, IC_SAW, IC_PULSE, IC_SINE, IC_SAW, IC_PULSE};
-const char *const NOTE_NAMES[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-juce::String noteName(int n) { return juce::String(NOTE_NAMES[n % 12]) + juce::String(n / 12 - 1); }
 } // namespace
 
 template <class T, class... A> T *Panel::add(A &&...a)
@@ -450,7 +445,7 @@ juce::String Panel::lcdLine(int row) const
         const int s = juce::jlimit(0, SEQ_STEPS - 1, heldStep >= 0 ? heldStep : shownStep);
         static const char *const SW[3] = {"OFF", "ON", "TIE"};
         return fit("STEP " + juce::String(s + 1).paddedLeft('0', 2) + " " + SW[juce::jmin(2, (int)pt.sw[s])],
-                   noteName(pt.note[s]) + " " + juce::String(pt.gate[s]) + "%");
+                   juce::MidiMessage::getMidiNoteName(pt.note[s], true, true, 4) + " " + juce::String(pt.gate[s]) + "%");
     }
     if (mode == KM_WHOLE) {
         paramText(perfParam(VOICES), proc.value(perfParam(VOICES)), t, sizeof t);
@@ -511,15 +506,19 @@ void Panel::stepKeys(juce::Component *c, int step, std::function<void()> down, s
 {
     auto *k = (Key *)c;
     k->onDown = [this, step, down](bool shift) {
-        if (seqMode)
+        if (seqMode) {
             stepDown(step, shift);
-        else if (down)
+            return;
+        }
+        if (down)
             down();
     };
     k->onUp = [this, step, up](bool held) {
-        if (seqMode)
+        if (seqMode) {
             stepUp(step);
-        else if (up)
+            return;
+        }
+        if (up)
             up(held);
     };
     if (step < 8)
@@ -546,15 +545,16 @@ void Panel::patchMenu(juce::Rectangle<int> screen)
     /* the user's: one submenu a folder */
     std::map<juce::String, juce::PopupMenu> folders;
     juce::PopupMenu loose;
-    const auto root = Am08Processor::patchFolder();
+    const auto root = proc.patchFolder();
     for (int i = 0; i < (int)proc.userFiles.size(); i++) {
         const auto &f = proc.userFiles[(size_t)i];
         const int id = 1 + NFACTORY + i;
         const juce::String name = proc.getProgramName(NFACTORY + i);
-        if (f.getParentDirectory() == root)
+        if (f.getParentDirectory() == root) {
             loose.addItem(id, name, true, cur == NFACTORY + i);
-        else
-            folders[f.getParentDirectory().getFileName()].addItem(id, name, true, cur == NFACTORY + i);
+            continue;
+        }
+        folders[f.getParentDirectory().getFileName()].addItem(id, name, true, cur == NFACTORY + i);
     }
     if (!folders.empty() || loose.getNumItems() > 0) {
         m.addSeparator();
@@ -570,16 +570,20 @@ void Panel::patchMenu(juce::Rectangle<int> screen)
     m.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(screen), [sp = juce::Component::SafePointer<Panel>(this)](int r) {
         if (sp == nullptr || r <= 0)
             return;
-        if (r == 100001)
+        if (r == 100001) {
             sp->writeDialog();
-        else if (r == 100002)
-            sp->importPatches();
-        else if (r == 100003)
-            pfio::open(Am08Processor::patchFolder());
-        else {
-            sp->proc.selectProgram(sp->proc.editPart.load(), r - 1);
-            sp->bank = (r - 1) / 8;
+            return;
         }
+        if (r == 100002) {
+            sp->importPatches();
+            return;
+        }
+        if (r == 100003) {
+            pfio::open(sp->proc.patchFolder());
+            return;
+        }
+        sp->proc.selectProgram(sp->proc.editPart.load(), r - 1);
+        sp->bank = (r - 1) / 8;
     });
 }
 
@@ -622,7 +626,10 @@ void Panel::setupMenu(juce::Rectangle<int> screen)
         auto &pr = sp->proc;
         if (r >= 200001 && r < 200201) {
             Pattern p = pr.pattern(pi);
-            (r < 200101 ? p.scale : p.lastStep) = r < 200101 ? r - 200001 : r - 200101;
+            if (r < 200101)
+                p.scale = r - 200001;
+            if (r >= 200101)
+                p.lastStep = r - 200101;
             pr.setPattern(pi, p);
             return;
         }
@@ -656,19 +663,20 @@ void Panel::writeDialog()
     pdlg::showInside(*this, w);
     dialog = w;
     w->enterModalState(true, juce::ModalCallbackFunction::create([this, w](int r) {
-                           if (r == 1) {
-                               const int at = pdlg::checked(proc.writeProgram(w->getTextEditorContents("name")), *this);
-                               if (at >= 0) {
-                                   bank = at / 8;
-                                   message("WRITTEN");
-                               }
-                           } else if (r == pfio::IMPORT)
+                           if (r == pfio::OPEN)
+                               pfio::open(proc.patchFolder());
+                           if (r == pfio::IMPORT)
                                juce::MessageManager::callAsync([sp = juce::Component::SafePointer<Panel>(this)] {
                                    if (sp != nullptr)
                                        sp->importPatches();
                                });
-                           else if (r == pfio::OPEN)
-                               pfio::open(Am08Processor::patchFolder());
+                           if (r != 1)
+                               return;
+                           const int at = pdlg::checked(proc.writeProgram(w->getTextEditorContents("name")), *this);
+                           if (at < 0)
+                               return;
+                           bank = at / 8;
+                           message("WRITTEN");
                        }),
                        true);
 }
@@ -718,10 +726,11 @@ void Panel::knob(int patch, int fixed, float cx, float cy, float size, const juc
         const juce::Point<float> c(cx, cy);
         dots.push_back(juce::Rectangle<float>(3.2f, 3.2f).withCentre(c.getPointOnCircumference(size * 0.5f + 5.0f, a)));
         const auto at = c.getPointOnCircumference(size * 0.5f + 19.0f, a);
-        if (iconsOf != nullptr && iconsOf[i] >= 0)
+        if (iconsOf != nullptr && iconsOf[i] >= 0) {
             icons.push_back({juce::Rectangle<float>(17.0f, 10.0f).withCentre(at), iconsOf[i]});
-        else
-            text(marks[i], at.x + std::sin(a) * 9.0f, at.y + 6.0f, 12.0f, 70.0f);
+            continue;
+        }
+        text(marks[i], at.x + std::sin(a) * 9.0f, at.y + 6.0f, 12.0f, 70.0f);
     }
     if (n == 0)
         for (float f : {0.0f, 0.5f, 1.0f})
@@ -963,7 +972,11 @@ void Panel::build()
         proc.setValue(perfParam(KEY_MODE), mode);
         if (mode == KM_WHOLE)
             proc.editPart = UPPER;
-        message(mode == KM_WHOLE ? "WHOLE" : mode == KM_DUAL ? "DUAL" : "SPLIT AT " + noteName(proc.value(perfParam(SPLIT_POINT))));
+        static const char *const MODES[NKEYMODE] = {"WHOLE", "DUAL", "SPLIT AT "};
+        juce::String said = MODES[mode];
+        if (mode == KM_SPLIT)
+            said << juce::MidiMessage::getMidiNoteName(proc.value(perfParam(SPLIT_POINT)), true, true, 4);
+        message(said);
     }, [this] { return proc.value(perfParam(KEY_MODE)) != KM_WHOLE; });
     key(1724, KEY_Y, 48, 40, "SEQ", [this] {
         seqMode = !seqMode;

@@ -80,7 +80,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout Am08Processor::createLayout(
 
 Am08Processor::Am08Processor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts(*this, nullptr, "AM08", createLayout())
+      apvts(*this, nullptr, "AM08", createLayout()),
+      patches(pdlg::docsOrAppData().getChildFile("OpenAM-08").getChildFile("Patches"))
 {
     for (int p = 0; p < NPARAM; p++) {
         params[p] = apvts.getParameter(idOf(p));
@@ -117,10 +118,8 @@ void Am08Processor::command(Cmd c, int v)
 {
     int s1, n1, s2, n2;
     fifo.prepareToWrite(1, s1, n1, s2, n2);
-    if (n1 > 0)
-        cmds[(size_t)s1] = {(int)c, v};
-    else if (n2 > 0)
-        cmds[(size_t)s2] = {(int)c, v};
+    if (n1 + n2 > 0)
+        cmds[(size_t)(n1 > 0 ? s1 : s2)] = {(int)c, v};
     fifo.finishedWrite(n1 + n2);
 }
 
@@ -232,7 +231,11 @@ void Am08Processor::setPattern(int i, const Pattern &p)
 }
 
 /* ------------------------------------------------------------------------------- the folder --- */
-juce::File Am08Processor::patchFolder() { return pdlg::docsOrAppData().getChildFile("OpenAM-08").getChildFile("Patches"); }
+void Am08Processor::setPatchFolder(const juce::File &folder)
+{
+    patches = folder;
+    loadUserPrograms();
+}
 
 void Am08Processor::loadUserPrograms()
 {
@@ -240,7 +243,10 @@ void Am08Processor::loadUserPrograms()
     std::vector<juce::File> found;
     auto root = patchFolder();
     auto files = root.findChildFiles(juce::File::findFiles, true, "*.PRM;*.prm");
-    files.sort();
+    /* in natural order: a backup's JP08_PATCH2 before its JP08_PATCH10 */
+    std::sort(files.begin(), files.end(), [](const juce::File &a, const juce::File &b) {
+        return a.getFullPathName().compareNatural(b.getFullPathName()) < 0;
+    });
     for (auto &f : files) {
         juce::MemoryBlock mb;
         if (f.getFileName().startsWith("._") || f.getSize() > 65536 || !f.loadFileAsData(mb))
@@ -326,18 +332,20 @@ juce::String Am08Processor::importBackup(const juce::Array<juce::File> &files)
             return;
         }
         Program p;
-        if (patchParse((const char *)mb.getData(), mb.getSize(), p))
-            pfio::put(dest, name, mb, r);
-        else
+        if (!patchParse((const char *)mb.getData(), mb.getSize(), p)) {
             r.other++;
+            return;
+        }
+        pfio::put(dest, name, mb, r);
     };
     for (const auto &f : files) {
         if (!f.hasFileExtension("zip")) {
             juce::MemoryBlock mb;
-            if (f.getSize() <= MAXBYTES && f.hasFileExtension("prm") && f.loadFileAsData(mb))
-                take(f.getFileName(), mb, patchFolder());
-            else
+            if (f.getSize() > MAXBYTES || !f.hasFileExtension("prm") || !f.loadFileAsData(mb)) {
                 r.other++;
+                continue;
+            }
+            take(f.getFileName(), mb, patchFolder());
             continue;
         }
         juce::ZipFile zip(f);
@@ -419,23 +427,25 @@ void Am08Processor::handleMidi(const juce::MidiMessage &m)
         lastNote.store(m.getNoteNumber());
         lastVelocity.store(m.getVelocity());
         noteCount.fetch_add(1);
-    } else if (m.isNoteOff())
+        return;
+    }
+    if (m.isNoteOff())
         engine.noteOff(m.getNoteNumber());
-    else if (m.isPitchWheel())
+    if (m.isPitchWheel())
         engine.bend((float)(m.getPitchWheelValue() - 8192) / 8192.0f);
-    else if (m.isSustainPedalOn() || m.isSustainPedalOff())
+    if (m.isSustainPedalOn() || m.isSustainPedalOff())
         engine.sustain(m.isSustainPedalOn());
-    else if (m.isAllNotesOff() || m.isAllSoundOff())
+    if (m.isAllNotesOff() || m.isAllSoundOff())
         engine.allOff();
-    else if (m.isProgramChange())
+    if (m.isProgramChange())
         programChange(m.getProgramChangeNumber());
-    else if (m.isController()) {
-        switch (m.getControllerNumber()) {
-        case 0: bankMsb = m.getControllerValue(); break;
-        case 32: bankLsb = m.getControllerValue(); break;
-        case 1: engine.modWheel((float)m.getControllerValue() / 127.0f); break;
-        default: break;
-        }
+    if (!m.isController())
+        return;
+    switch (m.getControllerNumber()) {
+    case 0: bankMsb = m.getControllerValue(); break;
+    case 32: bankLsb = m.getControllerValue(); break;
+    case 1: engine.modWheel((float)m.getControllerValue() / 127.0f); break;
+    default: break;
     }
 }
 
@@ -444,17 +454,14 @@ void Am08Processor::programChange(int pc)
     const int index = (bankMsb * 128 + bankLsb) * 128 + pc;
     const int part = editPart.load();
     Program p;
-    bool found = index < NFACTORY;
-    if (found)
+    if (index < NFACTORY)
         p = FACTORY[index];
-    else {
+    if (index >= NFACTORY) {
         juce::SpinLock::ScopedTryLockType lock(progLock);   /* (a user patch: only if the list is not being read in) */
-        found = lock.isLocked() && index - NFACTORY < (int)userPrograms.size();
-        if (found)
-            p = userPrograms[(size_t)(index - NFACTORY)];
+        if (!lock.isLocked() || index - NFACTORY >= (int)userPrograms.size())
+            return;
+        p = userPrograms[(size_t)(index - NFACTORY)];
     }
-    if (!found)
-        return;
     engine.setPatch(part, p);                    /* the sound from this sample on */
     for (int i = 0; i < NPATCH; i++)
         sent[partParam(part, i)] = p.p[i];

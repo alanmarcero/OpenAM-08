@@ -7,6 +7,7 @@
  *   - a MIDI program change plays the new patch at once, and the host's program follows; bank select reaches 8-8;
  *   - PREV and NEXT go round every patch and across the banks;
  *   - every fader dragged up with the left button moves its parameter.
+ *   - IMPORT takes a zipped backup (into a folder of the test's own), its presets play its patches.
  *   OpenAm08Shot out.png [scale] [program] [lit] [x y w h]
  * scale: the editor is W x H times scale (0.75: the default window). lit: keys and LEDs lit, DUAL, a touched control
  * on the LCD. x y w h: only that part of the panel (panel units), for close-ups. */
@@ -100,6 +101,34 @@ int main(int argc, char **argv)
         juce::MessageManager::getInstance()->runDispatchLoopUntil(200);
         check(proc.programName(am::UPPER) == "8-8", "bank select 0 and program change 63: 8-8");
     }
+    {
+        /* IMPORT a zipped JP-08 backup (the 88 files of patches/), into a folder of the test's own */
+        const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("OpenAM-08 import test");
+        folder.deleteRecursively();
+        folder.createDirectory();
+        proc.setPatchFolder(folder);
+        const auto zipFile = folder.getSiblingFile("JP08_BACKUP.zip");
+        juce::ZipFile::Builder zip;
+        for (const auto &f : juce::File(AM_PATCH_DIR).findChildFiles(juce::File::findFiles, false, "*.PRM"))
+            zip.addFile(f, 9, "BACKUP/" + f.getFileName());
+        {
+            juce::FileOutputStream os(zipFile);
+            zip.writeToStream(os, nullptr);
+        }
+        const auto said = proc.importBackup({zipFile});
+        check(said.contains("64 patches imported") && said.contains("8 patch presets and 16 patterns loaded"),
+              "IMPORT takes a zipped backup: its 64 patches, 8 presets and 16 patterns");
+        check(proc.programCount() == 128 && proc.getProgramName(64 + 37) == "JP08_BACKUP 5-6",
+              "the backup's patches follow the factory bank in slot order");
+        proc.recallPreset(5);
+        check(proc.programName(am::UPPER) == "JP08_BACKUP 5-7" && proc.programName(am::LOWER) == "JP08_BACKUP 4-5",
+              "the backup's patch preset 6 plays the backup's own 5-7 over 4-5");
+        zipFile.deleteFile();
+        folder.deleteRecursively();
+        proc.setPatchFolder(folder.getNonexistentSibling());   /* (the rest of the run: no user patches) */
+        proc.recallPreset(0);
+        proc.setValue(am::perfParam(am::KEY_MODE), am::KM_WHOLE);
+    }
     std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
     ed->setSize((int)std::lround(Am08Panel::W * scale), (int)std::lround(Am08Panel::H * scale));
     if (auto *panel = dynamic_cast<Am08Panel *>(ed->getChildComponent(0))) {
@@ -183,10 +212,9 @@ int main(int argc, char **argv)
         check(n == 21 && moved == n, "every fader moves its parameter");
     }
     ed.reset();
+    sizeFile.deleteFile();
     if (sizeSaved)
         sizeFile.replaceWithText(savedSize);
-    else
-        sizeFile.deleteFile();
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;
 }
