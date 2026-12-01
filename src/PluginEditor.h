@@ -1,121 +1,110 @@
 /* SPDX-License-Identifier: MPL-2.0
- * Copyright (C) 2026 swtdr34mz (FAKE5) */
-/* The editor: FAKE5's front panel, drawn at 1840 x 690 and scaled to the window (drag the corner),
- * with the keyboard version's TRANSPOSE and LOW SPLIT, and FAKE5's own VOICES (5 or 10) and HOST SYNC. No keys: played
- * from MIDI (the standalone app: a MIDI keyboard).
+ * Copyright (C) 2026 swtdr34mz (FAKE5), AM-08 changes Alan Marcero */
+/* The editor: the JP-08's controls on a rack front with a backlit LCD, drawn at 1920 x 880 and scaled to the window
+ * (drag the corner). The first two rows are the JP-08's synth panel (LFO, VCO MOD, VCO-1, VCO-2; HPF, VCF, VCA, ENV-1,
+ * ENV-2), the third the performance and effects the JP-08 keeps in its settings (PORTAMENTO, BENDER, ASSIGN,
+ * ARPEGGIO, CLOCK, CHORUS, DELAY); the ribbons C1 and C2 on the left; under them the JP-08's key row: PATCH NUMBER
+ * keys 1-8 between BANK - and BANK +, the LCD with PREV and NEXT, PATCH PRESET 1-8 (held: stored), UPPER/LOWER, the key
+ * mode (WHOLE, DUAL, SPLIT), SEQ and PLAY. In SEQ the sixteen keys are the pattern's steps (a click switches one,
+ * shift-click ties it to the next, a note played while one is held is its note) and BANK - / BANK + pick the pattern.
  *
- * The OLED works as the Take 5's: its home shows the tempo, the clock divide, the program, the arp's mode and the
- * effect; a control touched shows its value for a moment; PROGRAM, GLOBAL, SRC ASSIGN and DEST ASSIGN open their
- * pages, SELECT picks a line and VALUE sets it. DEST ASSIGN (and an LFO's DEST) armed, the next knob touched becomes
- * the destination, as on the Take 5. With the mouse: the wheel over the display is VALUE, a click picks from a list
- * (on the home page: a program). */
+ * The synth controls show and set the part UPPER/LOWER picks. The LCD shows the patch and the last control touched;
+ * a click on it lists every patch (and WRITE, IMPORT), the wheel over it steps through them. MENU holds the settings
+ * the JP-08 keeps in its SYSTEM and the sequencer's. A right click on a control maps a MIDI controller to it. */
 #pragma once
-#include "TipsText.h"
 #include "PluginProcessor.h"
 #include "ui/Look.h"
-#include "SectionZoom.h"
 
-class Fake5Panel : public juce::Component, private juce::Timer
+class Am08Panel : public juce::Component, private juce::Timer
 {
 public:
-    static constexpr int W = 1840, H = 690;
-    explicit Fake5Panel(Fake5Processor &);
-    ~Fake5Panel() override;
+    static constexpr int W = 1920, H = 880;
+    explicit Am08Panel(Am08Processor &);
+    ~Am08Panel() override;
     void paint(juce::Graphics &) override;
 
-    Fake5Processor &proc;
-    szoom::Sharp sharp;                      /* (the section zoom: the shown section drawn sharp) */
-    std::vector<szoom::Section> zoomSections();
-    static inline bool firstOrder = false;   /* (the MPC skin's renderer: the bands as written, it cuts its pages from them) */
-
-    /* what the display shows */
-    enum Page { P_HOME, P_PROGRAM, P_GLOBAL, P_MOD, P_LFODEST, P_SEQ };
-    struct Entry {
-        juce::String label;
-        std::function<int()> get;
-        std::function<void(int)> set;
-        int lo = 0, hi = 127;
-        std::function<juce::String(int)> text;
-    };
-    Page page = P_HOME;
-    int item = 0;
-    std::vector<Entry> entries() const;
-    void openPage(Page p, int at = 0);
-    void selectTurn(int d);
-    void valueTurn(int d);
-    void touch(int p);                           /* a parameter in hand */
-    void touchGlobal(juce::RangedAudioParameter *);
-    void entryMenu(juce::Rectangle<int> screen);
-    void programMenu(juce::Rectangle<int> screen);
-    void writeDialog();
-    void loadSyx();
-    void saveSyx();
-    static constexpr int LOAD_ITEM = 100000, SAVE_ITEM = 100001;
-    void message(const juce::String &);          /* a line on the display for a moment */
-    juce::String valueText(int p, int v) const;
-    int bankOf(int program) const;               /* (banks of 16: factory 1.., your programs 1..) */
-    void gotoProgram(int index);
-
-    int lfoSel = 0, modSlot = 0, bank = 0;
-    bool armDest = false, armLfoDest = false;    /* DEST ASSIGN / the LFO's DEST: the next knob touched */
-    int shownParam = -1;
-    juce::RangedAudioParameter *shownGlobal = nullptr;
-    double shownAt = -10.0;
-    juce::String msg;
-    juce::Component *oledView = nullptr;
-
+    Am08Processor &proc;
     struct Live {
         virtual ~Live() = default;
         virtual void poll() = 0;
     };
 
+    void touch(int p);                           /* a control in hand: its value on the LCD for a moment */
+    void message(const juce::String &);          /* a line on the LCD for a moment */
+    juce::String lcdLine(int row) const;
+    void patchMenu(juce::Rectangle<int> screen);
+    void setupMenu(juce::Rectangle<int> screen);
+    void writeDialog();
+    void importPatches();
+    void stepPatch(int d);                       /* PREV, NEXT: the next patch, across the banks and round */
+    void patchKey(int k);                        /* a PATCH key 1-8: the bank's patch */
+    /* the sixteen keys in SEQ: a step pressed (shift: tied to the next, or not), let go (no note played meanwhile:
+     * switched on or off); lit when on, the step playing the other way round */
+    void stepDown(int step, bool shift);
+    void stepUp(int step);
+    bool stepLit(int step) const;
+    void stepKeys(juce::Component *key, int step, std::function<void()> down, std::function<void(bool)> up);
+    int bank = 0;
+    bool seqMode = false;
+    int heldStep = -1, shownStep = 0, lastPreset = -1;
+    uint32_t heldNotes = 0;
+    bool stepWritten = false;
+
 private:
+    struct Text {
+        juce::String s;
+        juce::Rectangle<float> r;
+        float size;
+        juce::Justification j;
+        juce::Colour c;
+    };
+    struct Icon {
+        juce::Rectangle<float> r;
+        int shape;
+    };
+
     void timerCallback() override;
     void build();
     void paintBackground(juce::Graphics &, float sc);
-    void paintBackgroundRaw(juce::Graphics &, float sc);
-    /* FAKE5's own arrangement: the synthesis plates on top, the controls' row under them (the layout is written in the
-       order of the first panel; these move each band to its place) */
-    static constexpr float BAND_S = 288.0f, BAND_E = 548.0f;
-    static float bandY(float y) { return y < BAND_S ? y + (BAND_E - BAND_S) : (y < BAND_E ? y - BAND_S : y); }
-    static float bandShift(float y) { return bandY(y) - y; }
+    /* the parts and their legends (patch: a part's patch parameter, shown for the part being edited) */
+    void fader(int patch, float cx, float row, const juce::String &label);
+    void knob(int patch, int fixed, float cx, float cy, float size, const juce::String &label, const juce::StringArray &marks = {},
+              const int *iconsOf = nullptr);
+    void slide(int patch, int fixed, float cx, float cy, float h, const juce::StringArray &labelsTopDown, bool labelsLeft = false);
+    juce::Component *key(float cx, float cy, float w, float h, const juce::String &label, std::function<void()> press,
+                         std::function<bool()> lit);
+    void text(const juce::String &s, float cx, float cy, float size = 13.0f, float w = 120.0f,
+              juce::Colour c = amui::col::legend, juce::Justification j = juce::Justification::centred);
 
-    f5ui::Look look;
+    amui::Look look;
     std::vector<std::unique_ptr<juce::Component>> parts;
     std::vector<Live *> live;
+    std::vector<Text> texts;
+    std::vector<std::pair<juce::Rectangle<float>, juce::String>> headers;
+    std::vector<juce::Rectangle<float>> slots;
+    std::vector<juce::Line<float>> rules;
+    std::vector<Icon> icons;
+    std::vector<juce::Rectangle<float>> dots;
     juce::Image background;
     float backgroundScale = 0.0f;
-    std::vector<double> taps;
+    juce::Component *lcd = nullptr;
+    int shownParam = -1, shownProgram = -1;
+    double shownAt = -10.0;
+    juce::String msg, shownLines[2];
     juce::Component::SafePointer<juce::AlertWindow> dialog;
-    std::unique_ptr<juce::FileChooser> chooser;
     template <class T, class... A> T *add(A &&...a);
-    friend class Oled;
 };
 
-class Fake5Editor : public juce::AudioProcessorEditor
+class Am08Editor : public juce::AudioProcessorEditor
 {
 public:
-    explicit Fake5Editor(Fake5Processor &);
+    explicit Am08Editor(Am08Processor &);
     void resized() override;
-    void placeHw()                               /* (in the bottom strip, left of ?, as tall as it) */
-    {
-        if (hwButton == nullptr)
-            return;
-        float W = (float)getWidth(), H = (float)getHeight(), h = juce::jmax(16.0f, 0.016f * W);
-        hwButton->setBounds(juce::Rectangle<float>(h * 4.2f, h).withCentre({0.79f * W, 0.962f * H}).toNearestInt());
-        hwButton->toFront(false);
-    }
-    bool sized = false;                      /* (resizes during the constructor keep nothing) */
 
 private:
-    Fake5Processor &proc;
-    juce::SharedResourcePointer<f5ui::UiResources> resources;   // (before the panel: freed after it)
-    Fake5Panel panel;
-    szoom::Driver zoom{*this, panel, (float)Fake5Panel::W, (float)Fake5Panel::H, f5ui::col::legend, f5ui::col::legend, &panel.sharp};   /* (the section zoom) */
-    /* tooltips (the control under the mouse: its name and the manual's line) and the ? button (SwtdHelp.h) */
-    swtd::Tips tips { this, "fake5", kTips };
-    swtd::HelpButton help { "fake5" };
-    /* TAKE 5: the hardware link's button (left of ?): its panel over the window */
-    std::unique_ptr<juce::Component> hwButton;
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Fake5Editor)
+    Am08Processor &proc;
+    juce::SharedResourcePointer<amui::UiResources> resources;   // (before the panel: freed after it)
+    Am08Panel panel;
+    bool sized = false;                          /* (resizes during the constructor keep nothing) */
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Am08Editor)
 };

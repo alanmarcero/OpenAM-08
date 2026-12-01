@@ -120,6 +120,7 @@ struct Wave {
         case SH_SINE: return sinTurn(ph);
         case SH_TRI: return 1.0f - 4.0f * std::fabs(ph - 0.5f);
         case SH_PULSE: return (ph < pw ? 1.0f : -1.0f) - dc;
+        case SH_SAW:
         default: return 2.0f * ph - 1.0f;
         }
     }

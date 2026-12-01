@@ -1,35 +1,75 @@
 /* SPDX-License-Identifier: MPL-2.0
- * Copyright (C) 2026 swtdr34mz (FAKE5) */
+ * Copyright (C) 2026 swtdr34mz (FAKE5), AM-08 changes Alan Marcero */
 #include "PluginProcessor.h"
 #include "PanelDialog.h"
+#include "PatchFolderIO.h"
 #include "PluginEditor.h"
-#include "SyxImport.h"
-#include "BinaryData.h"
+#include "Prm.h"
 
-using namespace f5;
+using namespace am;
+
+namespace
+{
+/* a backup file's name as a patch's: "JP08_PATCH38" in folder "MyBackup" reads "MyBackup 5-6" */
+juce::String nameOf(const juce::File &f, const juce::File &root)
+{
+    auto stem = f.getFileNameWithoutExtension();
+    auto dir = f.getParentDirectory();
+    juce::String folder = dir == root ? juce::String() : dir.getFileName();
+    const int slot = stem.startsWithIgnoreCase("JP08_PATCH") ? stem.substring(10).getIntValue() : 0;
+    if (slot >= 1 && slot <= 64)
+        stem = juce::String((slot - 1) / 8 + 1) + "-" + juce::String((slot - 1) % 8 + 1);
+    return folder.isEmpty() ? stem : folder + " " + stem;
+}
+
+/* the host's id and name of an engine parameter: a part's patch parameters as "u_..." / "l_..." */
+juce::String idOf(int p)
+{
+    const ParamDef &d = paramDef(p);
+    if (p >= NPARTPATCH)
+        return d.id;
+    return juce::String(p < NPATCH ? "u_" : "l_") + d.id;
+}
+juce::String nameOfParam(int p)
+{
+    const ParamDef &d = paramDef(p);
+    if (p >= NPARTPATCH)
+        return d.name;
+    return juce::String(p < NPATCH ? "Upper " : "Lower ") + d.name;
+}
+
+/* the JP-08's control changes (its MIDI implementation chart), the UPPER part's: the mappings a new instance starts
+ * with (the JP-08 sends the LOWER part's on the next channel; here a right click maps those) */
+const std::pair<int, int> JP08_CC[] = {
+    {3, LFO_RATE},       {5, PORTA_TIME},   {9, LFO_DELAY},      {12, LFO_WAVE},      {13, OSC_LFO_MOD},
+    {14, OSC_ENV_MOD},   {15, OSC_MOD_DST}, {16, PWM},           {17, PWM_SRC},       {18, OSC1_XMOD},
+    {19, OSC1_RANGE},    {20, OSC1_WAVE},   {21, OSC2_SYNC},     {22, OSC2_RANGE},    {23, OSC2_TUNE},
+    {24, OSC2_WAVE},     {25, MIX},         {26, HPF},           {27, SLOPE},         {28, ENV_MOD},
+    {29, ENV_MOD_SRC},   {30, FLT_LFO_MOD}, {31, KEY_FOLLOW},    {35, AMP_LEVEL},     {46, AMP_LFO_MOD},
+    {47, ENV1_A},        {52, ENV1_D},      {53, ENV1_S},        {54, ENV1_R},        {55, ENV1_POL},
+    {56, ENV2_S},        {57, ENV_KEY_FOLLOW}, {65, PORTA_SW},   {71, RESO},          {72, ENV2_R},
+    {73, ENV2_A},        {74, CUTOFF},      {75, ENV2_D},        {82, DELAY_TIME},    {83, DELAY_FEEDBACK},
+    {86, ASSIGN},        {87, BEND_RANGE},  {91, DELAY_LEVEL},
+};
+
+/* a patch preset as the panel keeps it: the parts' patches by the names they are listed under ("" none) */
+juce::String slotName(int slot) { return slot >= 0 && slot < 64 ? juce::String(slot / 8 + 1) + "-" + juce::String(slot % 8 + 1) : juce::String(); }
+} // namespace
 
 /* ------------------------------------------------------------------------------- parameters --- */
-juce::AudioProcessorValueTreeState::ParameterLayout Fake5Processor::createLayout()
+juce::AudioProcessorValueTreeState::ParameterLayout Am08Processor::createLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
     for (int p = 0; p < NPARAM; p++) {
-        const ParamDef &d = PARAMS[p];
+        const ParamDef &d = paramDef(p);
         layout.add(std::make_unique<juce::AudioParameterInt>(
-            juce::ParameterID{d.id, 1}, d.name, d.lo, d.hi, d.def,
+            juce::ParameterID{idOf(p), 1}, nameOfParam(p), d.lo, d.hi, d.def,
             juce::AudioParameterIntAttributes().withStringFromValueFunction([p](int v, int) {
                 char t[32];
                 paramText(p, v, t, sizeof t);
                 return juce::String(t);
             })));
     }
-    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"voices", 1}, "Voices",
-                                                            juce::StringArray{"5 Voices", "10 Voices"}, 0));
-    layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"host_sync", 1}, "Host Sync", true));
-    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"quality", 1}, "Quality",
-                                                            juce::StringArray{"ECO (2x)", "HIGH (4x)"}, 1));
-    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"transpose", 1}, "Transpose", -2, 2, 0));
-    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"master_coarse", 1}, "Master Coarse", -12, 12, 0));
-    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"master_fine", 1}, "Master Fine", -50, 50, 0));
     layout.add(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"volume", 1}, "Volume", juce::NormalisableRange<float>(0.0f, 1.0f), 0.7f,
         juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float v, int) {
@@ -38,92 +78,42 @@ juce::AudioProcessorValueTreeState::ParameterLayout Fake5Processor::createLayout
     return layout;
 }
 
-Fake5Processor::Fake5Processor()
+Am08Processor::Am08Processor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts(*this, nullptr, "FAKE5", createLayout())
+      apvts(*this, nullptr, "AM08", createLayout())
 {
-    for (int p = 0; p < NPARAM; p++)
-        params[p] = apvts.getParameter(PARAMS[p].id);
+    for (int p = 0; p < NPARAM; p++) {
+        params[p] = apvts.getParameter(idOf(p));
+        raw[p] = apvts.getRawParameterValue(idOf(p));
+    }
+    for (auto &l : lfoNow)
+        l.store(0.0f);
+    for (auto &s : pendingSet)
+        s.store(false);
+    for (const auto &m : JP08_CC)
+        midiCc.assignCc(idOf(partParam(UPPER, m.second)), m.first);
+    for (int i = 0; i < NPRESET; i++)
+        presets[(size_t)i] = {slotName(FACTORY_PRESETS[i].upper), slotName(FACTORY_PRESETS[i].lower),
+                              FACTORY_PRESETS[i].keyMode};
+    for (int i = 0; i < NPATTERN; i++)
+        patterns[(size_t)i] = FACTORY_PATTERNS[i];
     loadUserPrograms();
-    live = FACTORY[0];
-    applyProgram(FACTORY[0], true);
-    setupRemote();
-    setupHardware();
+    applyProgram(UPPER, FACTORY[0], true);
+    applyProgram(LOWER, FACTORY[0], true);
+    startTimerHz(30);
 }
 
-/* the hardware link: the Take 5's description (swtd-hw/synths/, shared with 0MN1), its bytes to FAKE5's sound and
- * back (dsp/SyxImport), and what FOLLOW sends that a dump does not hold */
-void Fake5Processor::setupHardware()
-{
-    juce::String err;
-    hw.setProfile(swtd::hw::Profile::fromJson(juce::String::fromUTF8(BinaryData::sequentialtake5_json, BinaryData::sequentialtake5_jsonSize), err));
-    jassert(hw.profile() != nullptr);
-    hw.hooks.load = [this](const swtd::hw::Dump &d) {
-        Program p;
-        if (take5FromRaw(d.raw, p))
-            loadSound(p);
-    };
-    hw.hooks.current = [this](const swtd::hw::Dump *base, std::vector<uint8_t> &raw) {
-        raw = take5ToRaw(currentProgram(), base ? &base->raw : nullptr);
-        return true;
-    };
-    hw.hooks.extras = [this](std::vector<std::pair<int, int>> &x) {
-        x = {{41, value(P_E1_DEL)}, {48, value(P_E2_DEL)}, {59, value(P_UNI_KEYMODE)}, {60, value(P_UNI_RETRIG)},
-             {168, value(P_ARP_RELATCH)}, {169, value(P_SPLIT_1)}, {171, value(P_SPLIT_2)}};
-    };
-}
-
-void Fake5Processor::loadSound(const Program &p)
-{
-    compare = false;
-    applyProgram(p, true);
-    setProgramName(juce::String(p.name));
-    updateHostDisplay(ChangeDetails().withProgramChanged(true));
-}
-
-/* the phone remote: filter, envelopes, effects, arp / seq / unison / glide, HOLD, PANIC and the programs (< >) */
-void Fake5Processor::setupRemote()
-{
-    using K = swtd::remote::Kind;
-    for (auto [id, label] : {std::pair{"cutoff", "Cutoff"}, {"reso", "Resonance"}, {"e1_amt", "Env Amount"}, {"drive", "Drive"},
-                             {"keyamt", "Key Amount"}, {"overdrive", "Overdrive"}})
-        remote.addParam(id, label, "FILTER");
-    for (auto [id, label] : {std::pair{"e1_att", "F Attack"}, {"e1_dec", "F Decay"}, {"e1_sus", "F Sustain"}, {"e1_rel", "F Release"},
-                             {"e2_att", "A Attack"}, {"e2_dec", "A Decay"}, {"e2_sus", "A Sustain"}, {"e2_rel", "A Release"}})
-        remote.addParam(id, label, "ENVELOPES");
-    for (auto [id, label] : {std::pair{"fx_mix", "FX Mix"}, {"fx_misc", "FX Fback"}, {"rev_mix", "Reverb"}, {"rev_decay", "Rev Decay"},
-                             {"vintage", "Vintage"}, {"pgm_vol", "Volume"}})
-        remote.addParam(id, label, "FX");
-    remote.addParam("arp_on", "Arp", "PERFORM", K::toggle);
-    remote.addParam("seq_play", "Seq", "PERFORM", K::toggle);
-    remote.addParam("unison", "Unison", "PERFORM", K::toggle);
-    remote.addParam("glide", "Glide", "PERFORM", K::toggle);
-    remote.addParam("uni_detune", "Detune", "PERFORM");
-    remote.addParam("glide_rate", "Glide Rate", "PERFORM");
-    remote.addAction("hold", "Hold", "PERFORM", [this] { command(C_HOLD, holdNow.load() ? 0 : 1); }, K::pad);
-    remote.setLitGetter("hold", [this] { return holdNow.load(); });
-    remote.addAction("panic", "Panic", "PERFORM", [this] { command(C_PANIC); }, K::pad);
-    remote.setPresetHooks([this](int d) {
-                              const int n = programCount();
-                              if (n > 0)
-                                  setCurrentProgram((juce::jlimit(0, n - 1, getCurrentProgram()) + d + n) % n);
-                          },
-                          [this] { return programName(); });
-    remote.start();
-}
-
-
-int Fake5Processor::value(int p) const { return (int)std::lround(params[p]->convertFrom0to1(params[p]->getValue())); }
-void Fake5Processor::setValue(int p, int v)
+int Am08Processor::value(int p) const { return (int)std::lround(midiCc.valueFor(raw[p])); }
+void Am08Processor::setValue(int p, int v)
 {
     auto *q = params[p];
-    v = juce::jlimit(PARAMS[p].lo, PARAMS[p].hi, v);
+    v = juce::jlimit(paramDef(p).lo, paramDef(p).hi, v);
     q->beginChangeGesture();
     q->setValueNotifyingHost(q->convertTo0to1((float)v));
     q->endChangeGesture();
 }
 
-void Fake5Processor::command(Cmd c, int v)
+void Am08Processor::command(Cmd c, int v)
 {
     int s1, n1, s2, n2;
     fifo.prepareToWrite(1, s1, n1, s2, n2);
@@ -135,361 +125,410 @@ void Fake5Processor::command(Cmd c, int v)
 }
 
 /* ------------------------------------------------------------------------------- programs --- */
-void Fake5Processor::applyProgram(const Program &p0, bool toHost)
+void Am08Processor::applyProgram(int part, const Program &p, bool toHost)
 {
-    Program p = p0;
-    p.p[P_SEQ_PLAY] = 0;                       /* (a new program: the sequencer waits for PLAY) */
     {
         juce::SpinLock::ScopedLockType lock(progLock);
-        pending = p;
-        live = p;
+        pending[part] = p;
+        live[part] = p;
     }
-    pendingSet.store(true);
+    pendingSet[part].store(true);
     if (toHost)
-        for (int i = 0; i < NPARAM; i++)
-            params[i]->setValueNotifyingHost(params[i]->convertTo0to1((float)p.p[i]));
+        for (int i = 0; i < NPATCH; i++) {
+            auto *q = params[partParam(part, i)];
+            q->setValueNotifyingHost(q->convertTo0to1((float)p.p[i]));
+        }
 }
 
-const Program &Fake5Processor::storedProgram() const
+const Program *Am08Processor::storedProgram(int index) const
 {
-    return program < NFACTORY ? FACTORY[program] : userPrograms[(size_t)(program - NFACTORY)];
+    if (index >= 0 && index < NFACTORY)
+        return &FACTORY[index];
+    if (index >= NFACTORY && index < programCount())
+        return &userPrograms[(size_t)(index - NFACTORY)];
+    return nullptr;
 }
 
-void Fake5Processor::setCurrentProgram(int index)
+void Am08Processor::selectProgram(int part, int index)
 {
-    if (index < 0 || index >= programCount())
+    const Program *p = storedProgram(index);
+    if (p == nullptr)
         return;
-    program = index;
-    compare = false;
-    applyProgram(storedProgram(), true);
+    program[part] = index;
+    applyProgram(part, *p, true);
     updateHostDisplay(ChangeDetails().withProgramChanged(true));
 }
 
-const juce::String Fake5Processor::getProgramName(int index)
+const juce::String Am08Processor::getProgramName(int index)
 {
-    if (index >= 0 && index < NFACTORY)
-        return juce::String(FACTORY[index].name);
-    if (index >= NFACTORY && index < programCount())
-        return juce::String(userPrograms[(size_t)(index - NFACTORY)].name);
-    return {};
+    const Program *p = storedProgram(index);
+    return p == nullptr ? juce::String() : juce::String(p->name);
 }
 
-juce::String Fake5Processor::programName() const
+juce::String Am08Processor::programName(int part) const
 {
     juce::SpinLock::ScopedLockType lock(progLock);
-    return juce::String(live.name);
-}
-void Fake5Processor::setProgramName(const juce::String &n)
-{
-    juce::SpinLock::ScopedLockType lock(progLock);
-    std::snprintf(live.name, NAME_LEN, "%s", n.substring(0, NAME_LEN - 1).toRawUTF8());
-}
-SeqData Fake5Processor::seqCopy() const
-{
-    juce::SpinLock::ScopedLockType lock(progLock);
-    return live.seq;
-}
-int Fake5Processor::chordNotes() const
-{
-    juce::SpinLock::ScopedLockType lock(progLock);
-    return chordCount(live);
+    return juce::String(live[part].name);
 }
 
-Program Fake5Processor::currentProgram() const
+Program Am08Processor::currentProgram(int part) const
 {
     Program p;
     {
         juce::SpinLock::ScopedLockType lock(progLock);
-        p = live;
+        p = live[part];
     }
-    for (int i = 0; i < NPARAM; i++)
-        p.p[i] = (int16_t)value(i);
-    p.p[P_SEQ_PLAY] = 0;
+    for (int i = 0; i < NPATCH; i++)
+        p.p[i] = (int16_t)value(partParam(part, i));
     return p;
 }
 
-bool Fake5Processor::edited() const
+bool Am08Processor::edited(int part) const
 {
-    if (program < 0 || program >= f5::NFACTORY + (int)userPrograms.size())
+    const Program *s = storedProgram(program[part]);
+    if (s == nullptr)
         return false;
-    const Program &s = storedProgram();
-    for (int i = 0; i < NPARAM; i++)
-        if (i != P_SEQ_PLAY && value(i) != s.p[i])
+    for (int i = 0; i < NPATCH; i++)
+        if (value(partParam(part, i)) != s->p[i])
             return true;
     return false;
 }
 
-void Fake5Processor::setCompare(bool on)
+/* --------------------------------------------------------------------------- presets, patterns --- */
+void Am08Processor::recallPreset(int i)
 {
-    if (on == compare)
-        return;
-    if (on) {
-        editKept = currentProgram();
-        compare = true;
-        applyProgram(storedProgram(), true);
-    } else {
-        compare = false;
-        applyProgram(editKept, true);
-    }
-}
-
-juce::File Fake5Processor::programFolder()
-{
-    /* until 1.6 the plugin was called FAKE5: its folder (programs, hardware library) comes along once */
-    auto base = pdlg::docsOrAppData();
-    auto now = base.getChildFile("F1VE"), old = base.getChildFile("FAKE5");
-    if (!now.isDirectory() && old.isDirectory())
-        old.copyDirectoryTo(now);
-    return now.getChildFile("Programs");
-}
-
-void Fake5Processor::programToXml(const Program &p, juce::XmlElement &x)
-{
-    x.setAttribute("name", juce::String(p.name));
-    x.setAttribute("version", 1);
-    for (int i = 0; i < NPARAM; i++)
-        x.setAttribute(PARAMS[i].id, (int)p.p[i]);
-    juce::MemoryBlock mb(&p.seq, sizeof p.seq);
-    x.setAttribute("seq", mb.toBase64Encoding());
-    juce::MemoryBlock cb(p.chord, sizeof p.chord);
-    x.setAttribute("chord", cb.toBase64Encoding());
-}
-
-bool Fake5Processor::programFromXml(const juce::XmlElement &x, Program &p)
-{
-    programInit(p);
-    std::snprintf(p.name, NAME_LEN, "%s", x.getStringAttribute("name", "Program").substring(0, NAME_LEN - 1).toRawUTF8());
-    for (int i = 0; i < NPARAM; i++)
-        p.p[i] = (int16_t)juce::jlimit(PARAMS[i].lo, PARAMS[i].hi, x.getIntAttribute(PARAMS[i].id, PARAMS[i].def));
-    juce::MemoryBlock mb;
-    if (mb.fromBase64Encoding(x.getStringAttribute("seq")) && mb.getSize() == sizeof p.seq)
-        std::memcpy(&p.seq, mb.getData(), sizeof p.seq);
-    juce::MemoryBlock cb;
-    if (cb.fromBase64Encoding(x.getStringAttribute("chord")) && cb.getSize() == sizeof p.chord)
-        std::memcpy(p.chord, cb.getData(), sizeof p.chord);
-    if (p.seq.length > SEQ_STEPS)
-        p.seq.length = SEQ_STEPS;
-    return true;
-}
-
-void Fake5Processor::loadUserPrograms()
-{
-    userPrograms.clear();
-    userFiles.clear();
-    auto files = programFolder().findChildFiles(juce::File::findFiles, false, "*.fake5");
-    files.sort();
-    for (auto &f : files)
-        if (auto xml = juce::XmlDocument::parse(f))
-            if (xml->hasTagName("FAKE5PROGRAM")) {
-                Program p;
-                if (programFromXml(*xml, p)) {
-                    userPrograms.push_back(p);
-                    userFiles.push_back(f);
-                }
+    const PresetSlot &pr = presets[(size_t)juce::jlimit(0, NPRESET - 1, i)];
+    for (int part = 0; part < NPART; part++) {
+        const juce::String &want = part == UPPER ? pr.upper : pr.lower;
+        for (int k = 0; want.isNotEmpty() && k < programCount(); k++)
+            if (getProgramName(k) == want) {
+                selectProgram(part, k);
+                break;
             }
+    }
+    setValue(perfParam(KEY_MODE), pr.keyMode);
 }
 
-int Fake5Processor::writeProgram(const juce::String &name)
+void Am08Processor::storePreset(int i)
 {
-    auto clean = name.trim().substring(0, NAME_LEN - 1);
+    const int mode = value(perfParam(KEY_MODE));
+    presets[(size_t)juce::jlimit(0, NPRESET - 1, i)] = {getProgramName(program[UPPER]),
+                                                          mode == KM_WHOLE ? juce::String() : getProgramName(program[LOWER]), mode};
+}
+
+Pattern Am08Processor::pattern(int i) const
+{
+    juce::SpinLock::ScopedLockType lock(progLock);
+    return patterns[(size_t)juce::jlimit(0, NPATTERN - 1, i)];
+}
+
+void Am08Processor::setPattern(int i, const Pattern &p)
+{
+    {
+        juce::SpinLock::ScopedLockType lock(progLock);
+        patterns[(size_t)juce::jlimit(0, NPATTERN - 1, i)] = p;
+    }
+    patternsChanged.fetch_add(1);
+}
+
+/* ------------------------------------------------------------------------------- the folder --- */
+juce::File Am08Processor::patchFolder() { return pdlg::docsOrAppData().getChildFile("OpenAM-08").getChildFile("Patches"); }
+
+void Am08Processor::loadUserPrograms()
+{
+    std::vector<Program> progs;
+    std::vector<juce::File> found;
+    auto root = patchFolder();
+    auto files = root.findChildFiles(juce::File::findFiles, true, "*.PRM;*.prm");
+    files.sort();
+    for (auto &f : files) {
+        juce::MemoryBlock mb;
+        if (f.getFileName().startsWith("._") || f.getSize() > 65536 || !f.loadFileAsData(mb))
+            continue;
+        Program p;
+        std::snprintf(p.name, NAME_LEN, "%s", nameOf(f, root).substring(0, NAME_LEN - 1).toRawUTF8());
+        if (patchParse((const char *)mb.getData(), mb.getSize(), p)) {
+            progs.push_back(p);
+            found.push_back(f);
+        }
+    }
+    juce::SpinLock::ScopedLockType lock(progLock);
+    userPrograms.swap(progs);
+    userFiles.swap(found);
+}
+
+void Am08Processor::rescanUser()
+{
+    const juce::String cur[NPART] = {getProgramName(program[UPPER]), getProgramName(program[LOWER])};
+    loadUserPrograms();
+    for (int part = 0; part < NPART; part++)
+        for (int i = programCount(); --i >= 0 && getProgramName(program[part]) != cur[part];)
+            if (getProgramName(i) == cur[part])
+                program[part] = i;
+    updateHostDisplay(ChangeDetails().withProgramChanged(true));
+}
+
+int Am08Processor::writeProgram(const juce::String &name)
+{
+    auto clean = juce::File::createLegalFileName(name.trim()).substring(0, NAME_LEN - 1);
     if (clean.isEmpty())
         return -1;
-    Program p = currentProgram();
-    std::snprintf(p.name, NAME_LEN, "%s", clean.toRawUTF8());
-    juce::XmlElement xml("FAKE5PROGRAM");
-    programToXml(p, xml);
-    auto folder = programFolder();
+    auto folder = patchFolder();
     folder.createDirectory();
-    if (!xml.writeTo(folder.getChildFile(juce::File::createLegalFileName(clean) + ".fake5")))
+    auto file = folder.getChildFile(clean + ".PRM");
+    const int part = editPart.load();
+    Program p = currentProgram(part);
+    std::memset(p.stored, ' ', STORED_LEN);
+    std::memcpy(p.stored, clean.toRawUTF8(), (size_t)juce::jmin(STORED_LEN, (int)clean.getNumBytesAsUTF8()));
+    const std::string text = patchWrite(p);
+    if (!file.replaceWithData(text.data(), text.size()))
         return -1;
-    setProgramName(clean);
+    {
+        juce::SpinLock::ScopedLockType lock(progLock);
+        std::snprintf(live[part].name, NAME_LEN, "%s", clean.toRawUTF8());
+    }
     loadUserPrograms();
-    for (size_t i = 0; i < userPrograms.size(); i++)
-        if (juce::String(userPrograms[i].name) == clean) {
-            program = NFACTORY + (int)i;
+    for (size_t i = 0; i < userFiles.size(); i++)
+        if (userFiles[i] == file) {
+            program[part] = NFACTORY + (int)i;
             updateHostDisplay(ChangeDetails().withProgramChanged(true));
-            return program;
+            return program[part];
         }
     return -1;
 }
 
-bool Fake5Processor::exportSyx(const juce::File &syx) const
+juce::String Am08Processor::importBackup(const juce::Array<juce::File> &files)
 {
-    auto bytes = exportTake5Syx(currentProgram());
-    syx.deleteFile();
-    return syx.replaceWithData(bytes.data(), bytes.size());
-}
-
-int Fake5Processor::importSyx(const juce::File &syx)
-{
-    juce::MemoryBlock mb;
-    if (!syx.loadFileAsData(mb))
-        return -1;
-    auto progs = importTake5Syx((const uint8_t *)mb.getData(), mb.getSize());
-    if (progs.empty())
-        return -1;
-    auto folder = programFolder();
-    folder.createDirectory();
-    auto stem = juce::File::createLegalFileName(syx.getFileNameWithoutExtension()).substring(0, 40);
-    int n = 0;
-    juce::File first;
-    for (auto &p : progs) {
-        juce::XmlElement xml("FAKE5PROGRAM");
-        programToXml(p, xml);
-        auto file = folder.getChildFile(stem + " " + juce::String(n + 1).paddedLeft('0', 3) + " " +
-                                        juce::File::createLegalFileName(juce::String(p.name)) + ".fake5");
-        if (xml.writeTo(file)) {
-            if (!n)
-                first = file;
-            n++;
+    constexpr int MAXBYTES = 65536;
+    pfio::Result r;
+    int nPresets = 0, nPatterns = 0;
+    PatchPreset imported[NPRESET];
+    for (auto &pr : imported)
+        pr.keyMode = -1;                            /* (-1: not in the import) */
+    juce::String bank;                              /* (the backup's folder: its presets' patches are its own) */
+    const auto take = [&](const juce::String &name, const juce::MemoryBlock &mb, const juce::File &dest) {
+        const auto stem = name.upToLastOccurrenceOf(".", false, false).toUpperCase();
+        const int n = stem.getTrailingIntValue();
+        if (stem.startsWith("JP08_PATPRE") && n >= 1 && n <= NPRESET) {
+            PatchPreset pr;
+            if (presetParse((const char *)mb.getData(), mb.getSize(), pr)) {
+                imported[n - 1] = pr;
+                nPresets++;
+            }
+            return;
         }
+        if (stem.startsWith("BQ_PTN") && n >= 1 && n <= NPATTERN) {
+            Pattern pt;
+            if (patternParse((const char *)mb.getData(), mb.getSize(), pt)) {
+                setPattern(n - 1, pt);
+                nPatterns++;
+            }
+            return;
+        }
+        Program p;
+        if (patchParse((const char *)mb.getData(), mb.getSize(), p))
+            pfio::put(dest, name, mb, r);
+        else
+            r.other++;
+    };
+    for (const auto &f : files) {
+        if (!f.hasFileExtension("zip")) {
+            juce::MemoryBlock mb;
+            if (f.getSize() <= MAXBYTES && f.hasFileExtension("prm") && f.loadFileAsData(mb))
+                take(f.getFileName(), mb, patchFolder());
+            else
+                r.other++;
+            continue;
+        }
+        juce::ZipFile zip(f);
+        bank = juce::File::createLegalFileName(f.getFileNameWithoutExtension());
+        const auto dest = patchFolder().getChildFile(bank);
+        dest.createDirectory();
+        for (int i = 0; i < zip.getNumEntries(); i++) {
+            const auto *e = zip.getEntry(i);
+            /* only its name: where it was inside the zip does not count (nor can it point outside the folder) */
+            const auto name = e->filename.replaceCharacter('\\', '/').fromLastOccurrenceOf("/", false, false);
+            if (name.isEmpty())
+                continue;
+            if (!name.endsWithIgnoreCase(".prm") || name.startsWith("._") || e->isSymbolicLink ||
+                e->filename.contains("__MACOSX") || e->uncompressedSize > MAXBYTES) {
+                r.other++;
+                continue;
+            }
+            std::unique_ptr<juce::InputStream> in(zip.createStreamForEntry(i));
+            juce::MemoryBlock mb;
+            if (in == nullptr || in->readIntoMemoryBlock(mb, MAXBYTES) == 0) {
+                r.failed++;
+                continue;
+            }
+            take(name, mb, dest);
+        }
+        if (dest.findChildFiles(juce::File::findFiles, false).isEmpty())
+            dest.deleteFile();                     /* (no patches in it: no empty bank) */
     }
-    loadUserPrograms();
-    importedFirst = -1;
-    for (size_t i = 0; i < userFiles.size(); i++)
-        if (userFiles[i] == first)
-            importedFirst = NFACTORY + (int)i;
-    updateHostDisplay(ChangeDetails().withProgramChanged(true));
-    return n > 0 ? n : -1;
+    if (r.added > 0)
+        rescanUser();
+    /* a backup's presets play its own patches (its folder's "MyBackup 5-6"), else the factory bank's slots */
+    for (int i = 0; i < NPRESET; i++) {
+        const PatchPreset &pr = imported[i];
+        if (pr.keyMode < 0)
+            continue;
+        const auto named = [&](int slot) {
+            const juce::String own = bank + " " + slotName(slot);
+            for (int k = NFACTORY; bank.isNotEmpty() && slotName(slot).isNotEmpty() && k < programCount(); k++)
+                if (getProgramName(k) == own)
+                    return own;
+            return slotName(slot);
+        };
+        presets[(size_t)i] = {named(pr.upper), named(pr.lower), pr.keyMode};
+    }
+    juce::String s = pfio::summary(r, "patch");
+    if (nPresets + nPatterns > 0)
+        s << "\n" << nPresets << " patch presets and " << nPatterns << " patterns loaded.";
+    return s;
 }
 
 /* ------------------------------------------------------------------------------- the block --- */
-bool Fake5Processor::isBusesLayoutSupported(const BusesLayout &layouts) const
+bool Am08Processor::isBusesLayoutSupported(const BusesLayout &layouts) const
 {
     return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
 }
 
-void Fake5Processor::prepareToPlay(double sampleRate, int)
+void Am08Processor::prepareToPlay(double sampleRate, int)
 {
     uiMidi.reset(sampleRate);
     engine.prepare(sampleRate);
-    Program cur = currentProgram();             /* (it takes the lock itself: not inside it) */
-    {
-        juce::SpinLock::ScopedLockType lock(progLock);
-        pending = cur;
+    for (int part = 0; part < NPART; part++) {
+        const Program cur = currentProgram(part);   /* (it takes the lock itself: not inside it) */
+        {
+            juce::SpinLock::ScopedLockType lock(progLock);
+            pending[part] = cur;
+        }
+        pendingSet[part].store(true);
     }
-    pendingSet.store(true);
-    sentVoices = -1;
+    for (int i = NPARTPATCH; i < NPARAM; i++)   /* (the performance controls: sent again below) */
+        sent[i] = -1;
+    patternsSent = patternsChanged.load() - 1;
     lastGain = -1.0f;
 }
 
-void Fake5Processor::clearHeld()
-{
-    for (bool &h : held)
-        h = false;
-    nHeld = 0;
-}
-
-void Fake5Processor::handleMidi(const juce::MidiMessage &m)
+void Am08Processor::handleMidi(const juce::MidiMessage &m)
 {
     if (m.isNoteOn()) {
-        int n = juce::jlimit(0, 127, m.getNoteNumber() + 12 * transpose);
-        if (!held[n]) {
-            held[n] = true;
-            nHeld++;
-        }
-        engine.noteOn(n, m.getFloatVelocity());
-    } else if (m.isNoteOff()) {
-        int n = juce::jlimit(0, 127, m.getNoteNumber() + 12 * transpose);
-        if (held[n]) {
-            held[n] = false;
-            nHeld--;
-        }
-        engine.noteOff(n);
-    } else if (m.isPitchWheel())
+        engine.noteOn(m.getNoteNumber(), m.getVelocity());
+        lastNote.store(m.getNoteNumber());
+        lastVelocity.store(m.getVelocity());
+        noteCount.fetch_add(1);
+    } else if (m.isNoteOff())
+        engine.noteOff(m.getNoteNumber());
+    else if (m.isPitchWheel())
         engine.bend((float)(m.getPitchWheelValue() - 8192) / 8192.0f);
-    else if (m.isChannelPressure())
-        engine.pressure((float)m.getChannelPressureValue() / 127.0f);
-    else if (m.isAftertouch())
-        engine.pressure((float)m.getAfterTouchValue() / 127.0f);
     else if (m.isSustainPedalOn() || m.isSustainPedalOff())
         engine.sustain(m.isSustainPedalOn());
+    else if (m.isAllNotesOff() || m.isAllSoundOff())
+        engine.allOff();
+    else if (m.isProgramChange())
+        programChange(m.getProgramChangeNumber());
     else if (m.isController()) {
-        int cc = m.getControllerNumber();
-        float v = (float)m.getControllerValue() / 127.0f;
-        switch (cc) {
-        case 1: engine.modWheel(v); break;
-        case 2: engine.breath(v); break;
-        case 4: engine.foot(v); break;
-        case 11: engine.expression(v); break;
-        case 120: engine.panic(); clearHeld(); break;
-        case 123: engine.allOff(); clearHeld(); break;
-        case 121:
-            engine.bend(0.0f);
-            engine.modWheel(0.0f);
-            engine.pressure(0.0f);
-            engine.sustain(false);
-            break;
+        switch (m.getControllerNumber()) {
+        case 0: bankMsb = m.getControllerValue(); break;
+        case 32: bankLsb = m.getControllerValue(); break;
+        case 1: engine.modWheel((float)m.getControllerValue() / 127.0f); break;
         default: break;
         }
-    } else if (m.isAllNotesOff() || m.isAllSoundOff()) {
-        engine.allOff();
-        clearHeld();
     }
 }
 
-void Fake5Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midi)
+void Am08Processor::programChange(int pc)
+{
+    const int index = (bankMsb * 128 + bankLsb) * 128 + pc;
+    const int part = editPart.load();
+    Program p;
+    bool found = index < NFACTORY;
+    if (found)
+        p = FACTORY[index];
+    else {
+        juce::SpinLock::ScopedTryLockType lock(progLock);   /* (a user patch: only if the list is not being read in) */
+        found = lock.isLocked() && index - NFACTORY < (int)userPrograms.size();
+        if (found)
+            p = userPrograms[(size_t)(index - NFACTORY)];
+    }
+    if (!found)
+        return;
+    engine.setPatch(part, p);                    /* the sound from this sample on */
+    for (int i = 0; i < NPATCH; i++)
+        sent[partParam(part, i)] = p.p[i];
+    pcPart.store(part);
+    pcProgram.store(index);
+    pcSeq.fetch_add(1);
+}
+
+void Am08Processor::timerCallback()
+{
+    const uint32_t seq = pcSeq.load();
+    const int index = pcProgram.exchange(-1);
+    if (index >= 0 && index < programCount())
+        selectProgram(pcPart.load(), index);
+    pcDone.store(seq);
+}
+
+void Am08Processor::sendParams()
+{
+    /* (a program change the host has not caught up with: its part's values are left to the engine) */
+    const bool pcWaiting = pcSeq.load() != pcDone.load();
+    const int waitingPart = pcPart.load();
+    for (int i = 0; i < NPARAM; i++) {
+        if (pcWaiting && i < NPARTPATCH && i / NPATCH == waitingPart)
+            continue;
+        const int v = value(i);
+        if (v != sent[i]) {
+            engine.setParam(i, v);
+            sent[i] = (int16_t)v;
+        }
+    }
+}
+
+void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midi)
 {
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
     float *L = buffer.getWritePointer(0), *R = buffer.getWritePointer(buffer.getNumChannels() > 1 ? 1 : 0);
 
-    /* a whole program (a program change, a project): its sequence and chord, then the parameters below */
-    if (pendingSet.exchange(false)) {
+    /* a whole patch (a program, a project), the patterns */
+    for (int part = 0; part < NPART; part++) {
+        if (!pendingSet[part].exchange(false))
+            continue;
         Program p;
         {
             juce::SpinLock::ScopedLockType lock(progLock);
-            p = pending;
+            p = pending[part];
         }
-        engine.setProgram(p);
-        for (int i = 0; i < NPARAM; i++)
-            sent[i] = p.p[i];
+        engine.setPatch(part, p);
+        for (int i = 0; i < NPATCH; i++)
+            sent[partParam(part, i)] = p.p[i];
     }
-    /* the parameters, when they change */
-    for (int i = 0; i < NPARAM; i++) {
-        int v = (int)std::lround(params[i]->convertFrom0to1(params[i]->getValue()));
-        if (v != sent[i]) {
-            if (i == P_SEQ_PLAY)
-                engine.seqPlay(v != 0);
-            engine.setParam(i, v);
-            sent[i] = (int16_t)v;
+    const uint32_t pc = patternsChanged.load();
+    if (pc != patternsSent) {
+        juce::SpinLock::ScopedTryLockType lock(progLock);
+        if (lock.isLocked()) {
+            for (int i = 0; i < NPATTERN; i++)
+                engine.setPattern(i, patterns[(size_t)i]);
+            patternsSent = pc;
         }
     }
-    int voices = apvts.getRawParameterValue("voices")->load() > 0.5f ? 10 : 5;
-    if (voices != sentVoices) {
-        engine.setVoices(voices);
-        sentVoices = voices;
-    }
-    transpose = (int)std::lround(apvts.getRawParameterValue("transpose")->load());
-    engine.setQuality(apvts.getRawParameterValue("quality")->load() > 0.5f ? 1 : 0);
-    engine.setTune((int)std::lround(apvts.getRawParameterValue("master_coarse")->load()),
-                   (int)std::lround(apvts.getRawParameterValue("master_fine")->load()));
+    sendParams();
 
     /* the panel's commands */
     {
         int s1, n1, s2, n2;
         fifo.prepareToRead(fifo.getNumReady(), s1, n1, s2, n2);
-        auto run = [&](const Command &c) {
-            switch (c.c) {
-            case C_RECORD: engine.seqRecord(c.v != 0); break;
-            case C_REST: engine.seqRest(); break;
-            case C_TIE: engine.seqTie(); break;
-            case C_BACK: engine.seqBack(); break;
-            case C_HOLD: engine.hold(c.v != 0); break;
-            case C_CHORD: engine.storeChord(); break;
-            case C_PANIC: engine.panic(); clearHeld(); break;
-            default: break;
-            }
-        };
-        for (int i = 0; i < n1; i++)
-            run(cmds[(size_t)(s1 + i)]);
-        for (int i = 0; i < n2; i++)
-            run(cmds[(size_t)(s2 + i)]);
+        for (int i = 0; i < n1 + n2; i++)
+            if (cmds[(size_t)(i < n1 ? s1 + i : s2 + i - n1)].c == C_PANIC)
+                engine.panic();
         fifo.finishedRead(n1 + n2);
     }
 
     /* the host's tempo and position */
-    bool sync = apvts.getRawParameterValue("host_sync")->load() > 0.5f;
     double bpm = 120.0, ppq = 0.0;
     bool playing = false;
     if (auto *ph = getPlayHead())
@@ -500,96 +539,117 @@ void Fake5Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBu
             if (auto q = pos->getPpqPosition())
                 ppq = *q;
         }
-    engine.host(playing, ppq, bpm, sync);
+    engine.host(playing, ppq, bpm);
 
     uiMidi.removeNextBlockOfMessages(midi, n);
-    keyboardState.processNextMidiBuffer(midi, 0, n, true);
-
     int done = 0;
     for (const auto meta : midi) {
-        int at = juce::jlimit(0, n, meta.samplePosition);
+        const int at = juce::jlimit(0, n, meta.samplePosition);
         if (at > done) {
             engine.render(L + done, R + done, at - done);
             done = at;
         }
-        handleMidi(meta.getMessage());
+        const auto m = meta.getMessage();
+        handleMidi(m);
+        if (m.isController() && midiCc.applyCc(m.getControllerNumber(), m.getControllerValue()))
+            sendParams();                        /* (a mapped controller: the sound from this sample on) */
     }
     if (n > done)
         engine.render(L + done, R + done, n - done);
 
     /* for the editor */
-    for (int v = 0; v < MAXV; v++)
-        voiceLevel[v].store(engine.voiceLevel(v), std::memory_order_relaxed);
+    voicesNow.store(engine.voicesSounding(), std::memory_order_relaxed);
     seqStepNow.store(engine.seqStep(), std::memory_order_relaxed);
-    recStepNow.store(engine.seqRecStep(), std::memory_order_relaxed);
-    seqTransNow.store(engine.seqTransposition(), std::memory_order_relaxed);
-    recording.store(engine.seqRecording(), std::memory_order_relaxed);
     beatLed.store(engine.clockBeat(), std::memory_order_relaxed);
-    lfoNow[0].store(engine.lfoValue(0), std::memory_order_relaxed);
-    lfoNow[1].store(engine.lfoValue(1), std::memory_order_relaxed);
     bpmNow.store(engine.bpmNow(), std::memory_order_relaxed);
-    holdNow.store(engine.holding(), std::memory_order_relaxed);
-    keysHeld.store(nHeld, std::memory_order_relaxed);
-    /* what the engine changed itself: the sequence, the chord */
-    {
-        const Program &ep = engine.program();
-        juce::SpinLock::ScopedTryLockType lock(progLock);
-        if (lock.isLocked() && !pendingSet.load()) {
-            std::memcpy(&live.seq, &ep.seq, sizeof live.seq);
-            std::memcpy(live.chord, ep.chord, sizeof live.chord);
-        }
-    }
+    for (int part = 0; part < NPART; part++)
+        lfoNow[part].store(engine.lfoValue(part), std::memory_order_relaxed);
 
-    float vol = apvts.getRawParameterValue("volume")->load();
-    float gain = vol * vol * 2.0f;
+    const float vol = apvts.getRawParameterValue("volume")->load();
+    const float gain = vol * vol * 2.0f;
     if (lastGain < 0.0f)
         lastGain = gain;
-    buffer.applyGainRamp(0, 0, n, lastGain, gain);
-    if (buffer.getNumChannels() > 1)
-        buffer.applyGainRamp(1, 0, n, lastGain, gain);
+    for (int c = 0; c < juce::jmin(2, buffer.getNumChannels()); c++)
+        buffer.applyGainRamp(c, 0, n, lastGain, gain);
     lastGain = gain;
-    meter.store(juce::jmax(buffer.getMagnitude(0, 0, n), meter.load() * 0.8f), std::memory_order_relaxed);
     for (int c = 2; c < buffer.getNumChannels(); c++)
         buffer.clear(c, 0, n);
 }
 
 /* ------------------------------------------------------------------------------ state --- */
-void Fake5Processor::getStateInformation(juce::MemoryBlock &destData)
+void Am08Processor::getStateInformation(juce::MemoryBlock &destData)
 {
     auto state = apvts.copyState();
-    state.setProperty("program", program, nullptr);
+    state.setProperty("upperProgram", program[UPPER], nullptr);
+    state.setProperty("lowerProgram", program[LOWER], nullptr);
+    state.setProperty("editPart", editPart.load(), nullptr);
     state.setProperty("uiScale", (double)uiScale.load(), nullptr);
     state.setProperty("uiScaleSet", uiScaleSet.load(), nullptr);
+    midiCc.writeState(state);
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
-    auto *pg = xml->createNewChildElement("FAKE5PROGRAM");
-    programToXml(currentProgram(), *pg);
+    for (int part = 0; part < NPART; part++) {
+        auto *pg = xml->createNewChildElement(part == UPPER ? "UPPER" : "LOWER");
+        pg->setAttribute("name", programName(part));
+        pg->addTextElement(juce::String(patchWrite(currentProgram(part))));
+    }
+    for (const auto &pr : presets) {
+        auto *e = xml->createNewChildElement("PRESET");
+        e->setAttribute("upper", pr.upper);
+        e->setAttribute("lower", pr.lower);
+        e->setAttribute("keyMode", pr.keyMode);
+    }
+    for (int i = 0; i < NPATTERN; i++)
+        xml->createNewChildElement("PATTERN")->addTextElement(juce::String(patternWrite(pattern(i))));
     copyXmlToBinary(*xml, destData);
 }
 
-void Fake5Processor::setStateInformation(const void *data, int sizeInBytes)
+void Am08Processor::setStateInformation(const void *data, int sizeInBytes)
 {
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
     if (!xml || !xml->hasTagName(apvts.state.getType()))
         return;
-    Program p;
-    bool hasProg = false;
-    if (auto *pg = xml->getChildByName("FAKE5PROGRAM")) {
-        hasProg = programFromXml(*pg, p);
-        xml->removeChildElement(pg, true);
+    Program parts[NPART];
+    bool hasPatch[NPART] = {false, false};
+    for (int part = 0; part < NPART; part++)
+        if (auto *pg = xml->getChildByName(part == UPPER ? "UPPER" : "LOWER")) {
+            std::snprintf(parts[part].name, NAME_LEN, "%s", pg->getStringAttribute("name").substring(0, NAME_LEN - 1).toRawUTF8());
+            const auto text = pg->getAllSubText().toStdString();
+            hasPatch[part] = patchParse(text.data(), text.size(), parts[part]);
+            xml->removeChildElement(pg, true);
+        }
+    int pi = 0, ti = 0;
+    while (auto *e = xml->getChildByName("PRESET")) {
+        if (pi < NPRESET)
+            presets[(size_t)pi++] = {e->getStringAttribute("upper"), e->getStringAttribute("lower"),
+                                     juce::jlimit(0, NKEYMODE - 1, e->getIntAttribute("keyMode", KM_WHOLE))};
+        xml->removeChildElement(e, true);
+    }
+    while (auto *e = xml->getChildByName("PATTERN")) {
+        const auto text = e->getAllSubText().toStdString();
+        Pattern pt;
+        if (ti < NPATTERN && patternParse(text.data(), text.size(), pt))
+            setPattern(ti, pt);
+        ti++;
+        xml->removeChildElement(e, true);
     }
     auto state = juce::ValueTree::fromXml(*xml);
-    program = juce::jlimit(0, juce::jmax(0, programCount() - 1), (int)state.getProperty("program", 0));
-    uiScale = (float)(double)state.getProperty("uiScale", 0.9);
+    midiCc.restoreState(state);
+    state.removeChild(state.getChildWithName("MidiCcMappings"), nullptr);
+    program[UPPER] = juce::jlimit(0, juce::jmax(0, programCount() - 1), (int)state.getProperty("upperProgram", 0));
+    program[LOWER] = juce::jlimit(0, juce::jmax(0, programCount() - 1), (int)state.getProperty("lowerProgram", 0));
+    editPart = juce::jlimit(0, NPART - 1, (int)state.getProperty("editPart", UPPER));
+    uiScale = (float)(double)state.getProperty("uiScale", 0.75);
     uiScaleSet = (bool)state.getProperty("uiScaleSet", false);
     apvts.replaceState(state);
-    if (hasProg) {
-        /* the parameters came with the state; the sequence, chord and name with the program */
-        for (int i = 0; i < NPARAM; i++)
-            p.p[i] = (int16_t)value(i);
-        applyProgram(p, false);
+    for (int part = 0; part < NPART; part++) {
+        if (!hasPatch[part])
+            continue;
+        for (int i = 0; i < NPATCH; i++)         /* (the values came with the state; the names with the patch) */
+            parts[part].p[i] = (int16_t)value(partParam(part, i));
+        applyProgram(part, parts[part], false);
     }
 }
 
-juce::AudioProcessorEditor *Fake5Processor::createEditor() { return new Fake5Editor(*this); }
+juce::AudioProcessorEditor *Am08Processor::createEditor() { return new Am08Editor(*this); }
 
-juce::AudioProcessor *JUCE_CALLTYPE createPluginFilter() { return new Fake5Processor(); }
+juce::AudioProcessor *JUCE_CALLTYPE createPluginFilter() { return new Am08Processor(); }

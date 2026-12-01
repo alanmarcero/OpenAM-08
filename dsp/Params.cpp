@@ -108,9 +108,9 @@ const ParamDef PERF_PARAMS[NPERF] = {
 
 const ParamDef &paramDef(int p)
 {
-    if (p < NPART * NPATCH)
+    if (p < NPARTPATCH)
         return PATCH_PARAMS[p % NPATCH];
-    return PERF_PARAMS[p - NPART * NPATCH];
+    return PERF_PARAMS[p - NPARTPATCH];
 }
 
 /* the JP-08's OSC2 RANGE table (its firmware, as measured in enorrmann/roland-plugout-reveng, MIT): how many of the
@@ -154,6 +154,7 @@ void paramText(int p, int v, char *out, int n)
             std::snprintf(out, len, "%s %+d", RANGE[oct > 5 ? 5 : oct], rest);
         return;
     }
+    case K_NUM:
     default: std::snprintf(out, len, "%d", v);
     }
 }

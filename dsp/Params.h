@@ -49,10 +49,11 @@ enum PerfParam {
     NPERF
 };
 enum Part { UPPER, LOWER, NPART };
-constexpr int NPARAM = NPART * NPATCH + NPERF;
+constexpr int NPARTPATCH = (int)NPART * (int)NPATCH;   /* the two parts' patch parameters: first in the engine's list */
+constexpr int NPARAM = NPARTPATCH + (int)NPERF;
 /* the engine's index of a part's patch parameter, of a performance parameter */
-constexpr int partParam(int part, int p) { return part * NPATCH + p; }
-constexpr int perfParam(int q) { return NPART * NPATCH + q; }
+constexpr int partParam(int part, int p) { return part * (int)NPATCH + p; }
+constexpr int perfParam(int q) { return NPARTPATCH + q; }
 
 enum Kind : uint8_t { K_NUM, K_CHOICE, K_SIGNED, K_BPM, K_NOTE, K_HZ, K_RANGE2, K_TUNE2, K_INDEX };
 
