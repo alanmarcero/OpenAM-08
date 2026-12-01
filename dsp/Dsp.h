@@ -1,16 +1,14 @@
 /* SPDX-License-Identifier: MPL-2.0
- * Copyright (C) 2026 swtdr34mz (FAKE5) */
-/* FAKE5's building blocks, from PROPHET 67's and REEVES' engine (the same band-limited corners, ladder and half-bands):
- * band-limited oscillators (a windowed sinc's step over 16 samples, each corner placed to 1/1024 of a sample, -80 dB
- * of aliasing) with the Take 5's continuous SHAPE (sine, sawtooth, square, narrowing pulse), the low-pass as four
- * one-poles in a loop solved without a delay with saturating stages, a polyphase half-band for the 2x and 4x, and
- * small helpers. */
+ * Copyright (C) 2026 swtdr34mz (FAKE5), AM-08 changes Alan Marcero */
+/* AM-08's building blocks, FAKE5's (from PROPHET 67's and REEVES' engine): the band-limited step and ramp (a windowed
+ * sinc's step over 16 samples, each corner placed to 1/1024 of a sample, -80 dB of aliasing), an oscillator with hard
+ * sync built on them, a polyphase half-band for the 2x and 4x, and small helpers. */
 #pragma once
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 
-namespace f5
+namespace am
 {
 constexpr float PI = 3.14159265358979f;
 
@@ -34,25 +32,7 @@ inline float fexp2(float x)
     p = p * f + 1.0f;
     return std::ldexp(p, (int)fl);
 }
-/* a transconductor's curve: L tanh(x / L), L the level it saturates at (Pade, flat at +-3) */
-inline float ota(float x)
-{
-    const float L = 1.25f;
-    float t = x * (1.0f / L);
-    if (t > 3.0f)
-        return L;
-    if (t < -3.0f)
-        return -L;
-    float t2 = t * t;
-    return L * t * (27.0f + t2) / (27.0f + 9.0f * t2);
-}
-inline float hzOf(float midi) { return 440.0f * std::exp2((midi - 69.0f) * (1.0f / 12.0f)); }
 inline float flushDn(float x) { return std::fabs(x) < 1e-15f ? 0.0f : x; }
-inline float tanW(float w)                          /* tan(w) for the prewarp, w < ~1.2 */
-{
-    float w2 = w * w;
-    return w * (1.0f + w2 * (0.33333f + w2 * (0.13333f + w2 * 0.05397f)));
-}
 inline uint32_t rndU(uint32_t &s)
 {
     s ^= s << 13;
@@ -61,12 +41,6 @@ inline uint32_t rndU(uint32_t &s)
     return s;
 }
 inline float rndF(uint32_t &s) { return (float)(int32_t)rndU(s) * (1.0f / 2147483648.0f); }   /* -1..1 */
-/* the filter's input stage: a soft clip without a division (flat at +-1.5, where it reaches 1) */
-inline float sat(float x)
-{
-    x = clampf(x, -1.5f, 1.5f);
-    return x - 0.148148f * x * x * x;
-}
 /* a gentle tanh (Pade, flat at +-3) */
 inline float softT(float x)
 {
@@ -127,49 +101,32 @@ struct BlRing {
     }
 };
 
-
 /* ----------------------------------------------------------- the waveforms --- */
-/* The Take 5's SHAPE, one knob from the sine through the sawtooth to the pulse (0..1):
- *   0 .. 1/3     the sine into the sawtooth (the Take 5's programs keep the sawtooth at a third: 84 of 254)
- *   1/3 .. 2/3   the sawtooth into the square (at two thirds: 169 of 254)
- *   2/3 .. 1     the pulse narrowing from the square to a needle (at the end it all but vanishes, as the manual says)
- * As pieces: the value at a phase, and its corners (a jump in value) */
+/* The JP-08's oscillator shapes, -1..1 over a phase 0..1. The pulse's width pw is the part of the cycle it is high
+ * (its square is the pulse at 48.5 %, as the JP-08's); its offset keeps it centred. */
+enum Shape : uint8_t { SH_SINE, SH_TRI, SH_SAW, SH_PULSE };
 struct Wave {
-    float wSin = 0, wSaw = 1, wPul = 0, pw = 0.5f, dc = 0;
-    void set(float s)
+    Shape shape = SH_SAW;
+    float pw = 0.5f, dc = 0.0f;
+    void set(Shape s, float width)
     {
-        s = clampf(s, 0.0f, 1.0f);
-        wSin = wSaw = wPul = 0.0f;
-        pw = 0.5f;
-        if (s < 1.0f / 3.0f) {
-            float t = s * 3.0f;
-            wSin = 1.0f - t;
-            wSaw = t;
-        } else if (s < 2.0f / 3.0f) {
-            float t = (s - 1.0f / 3.0f) * 3.0f;
-            wSaw = 1.0f - t;
-            wPul = t * 0.9f;                         /* (a square as loud as the saw beside it) */
-        } else {
-            float t = (s - 2.0f / 3.0f) * 3.0f;
-            wPul = 0.9f;
-            pw = 0.5f - 0.495f * t * (0.6f + 0.4f * t);
-        }
+        shape = s;
+        pw = clampf(width, 0.003f, 0.997f);
         dc = 2.0f * pw - 1.0f;
     }
     inline float at(float ph) const              /* the value at a phase */
     {
-        float y = 0.0f;
-        if (wSin > 0.0f)
-            y += wSin * sinTurn(ph);
-        if (wSaw > 0.0f)
-            y += wSaw * (2.0f * ph - 1.0f);
-        if (wPul > 0.0f)
-            y += wPul * ((ph < pw ? 1.0f : -1.0f) - dc);
-        return y;
+        switch (shape) {
+        case SH_SINE: return sinTurn(ph);
+        case SH_TRI: return 1.0f - 4.0f * std::fabs(ph - 0.5f);
+        case SH_PULSE: return (ph < pw ? 1.0f : -1.0f) - dc;
+        default: return 2.0f * ph - 1.0f;
+        }
     }
 };
 
-/* An oscillator: its phase, its ring. tick() steps it a sample, a correction for every corner it passed */
+/* An oscillator: its phase, its ring. tick() steps it a sample, a correction for every corner it passed: the steps
+ * of the sawtooth and the pulse, the triangle's bends (BLAMP) */
 struct Osc {
     float ph = 0.0f;
     BlRing r;
@@ -178,12 +135,13 @@ struct Osc {
         ph = 0.0f;
         r.clear();
     }
+    /* the corners inside the cycle between phases a and b (b reached ago samples before now) */
     inline void corners(const float *tab, const Wave &w, float a, float b, float inc, float ago)
     {
-        if (w.wPul > 0.0f && a < w.pw && b >= w.pw) {
-            float d = minf((b - w.pw) / inc + ago, 0.999f);
-            r.add(tab, -2.0f * w.wPul, d, 0);
-        }
+        if (w.shape == SH_PULSE && a < w.pw && b >= w.pw)
+            r.add(tab, -2.0f, minf((b - w.pw) / inc + ago, 0.999f), 0);
+        if (w.shape == SH_TRI && a < 0.5f && b >= 0.5f)
+            r.add(tab, -8.0f * inc, minf((b - 0.5f) / inc + ago, 0.999f), 1);
     }
     /* reset >= 0: hard sync, that many samples ago. wrapped (and wd, how long ago): the phase came round */
     inline float tick(const float *tab, const Wave &w, float inc, float reset, int &wrapped, float &wd)
@@ -206,6 +164,8 @@ struct Osc {
             wd = minf(p / inc, 0.999f);
             corners(tab, w, old, 1.0f, inc, wd);
             r.add(tab, w.at(0.0f) - w.at(0.999999f), wd, 0);
+            if (w.shape == SH_TRI)
+                r.add(tab, 8.0f * inc, wd, 1);
             corners(tab, w, -1.0f, p, inc, 0.0f);
         } else {
             corners(tab, w, old, p, inc, 0.0f);
@@ -231,14 +191,9 @@ inline float hbAp4(float x, float *t, const float *a)
     t[4] = y3;
     return y3;
 }
-/* a 2x stage: up (one sample in, two out) and down (two in, one out), each through the half-band */
+/* a 2x stage down (two in, one out), through the half-band */
 struct HalfBand {
-    float u0[5] = {}, u1[5] = {}, d0[5] = {}, d1[5] = {}, dp = 0.0f;
-    inline void up(float x, float &a, float &b)
-    {
-        a = hbAp4(x, u0, HB_A0);
-        b = hbAp4(x, u1, HB_A1);
-    }
+    float d0[5] = {}, d1[5] = {}, dp = 0.0f;
     inline float down(float a, float b)
     {
         float y = 0.5f * (hbAp4(a, d0, HB_A0) + hbAp4(dp, d1, HB_A1));
@@ -248,12 +203,10 @@ struct HalfBand {
     void flush()
     {
         for (int i = 0; i < 5; i++) {
-            u0[i] = flushDn(u0[i]);
-            u1[i] = flushDn(u1[i]);
             d0[i] = flushDn(d0[i]);
             d1[i] = flushDn(d1[i]);
         }
         dp = flushDn(dp);
     }
 };
-} // namespace f5
+} // namespace am
