@@ -65,6 +65,10 @@ void drawSwitch(juce::Graphics &, juce::Rectangle<float> r, int n, int pos);
 void drawKey(juce::Graphics &, juce::Rectangle<float> r, bool lit, bool down, bool over);
 /* a small round LED, its light 0..1 */
 void drawLed(juce::Graphics &, juce::Point<float> c, float size, float level);
+/* lines of cols characters in LcdFont.h's dots, as large as fits r in whole pixels and centred: the lit dots with their
+ * soft shadow, the unlit ones in their own colour (an LCD's ghost grid; OpenAM-01's) */
+void drawDotMatrix(juce::Graphics &, juce::Rectangle<float> r, const juce::StringArray &lines, int cols, juce::Colour lit,
+                   juce::Colour unlit);
 /* the backlit LCD: two lines of twenty characters (lit: its backlight on; 0 off for the pictures) */
 void drawLcd(juce::Graphics &, juce::Rectangle<float> r, const juce::String &line1, const juce::String &line2,
              float lit = 1.0f);

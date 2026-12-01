@@ -371,6 +371,57 @@ void drawLed(Graphics &g, Point<float> c, float size, float level)
 }
 
 /* ---------------------------------------------------------------------------------- the LCD --- */
+void drawDotMatrix(juce::Graphics &g, juce::Rectangle<float> r, const juce::StringArray &lines, int cols, juce::Colour lit,
+                   juce::Colour unlit)
+{
+    /* square dots: a character five across and a dot apart, the lines a dot and a half apart; the pitch and the
+     * origin in whole pixels, so every dot comes out the same at any scale */
+    const int cell = lcdfont::COLS + 1, dotCols = cols * cell - 1, dotRows = lines.size() * lcdfont::ROWS;
+    const float sc = g.getInternalContext().getPhysicalPixelScaleFactor(), gapDots = 1.5f;
+    const float tallDots = (float)dotRows + gapDots * (float)(lines.size() - 1);
+    const float fit = jmin(r.getWidth() / (float)dotCols, r.getHeight() / tallDots);
+    const float pitch = jmax(1.0f, std::floor(fit * sc)) / sc, lineGap = std::round(pitch * gapDots * sc) / sc;
+    const float width = pitch * (float)dotCols, height = pitch * (float)dotRows + lineGap * (float)(lines.size() - 1);
+    const float x0 = std::round((r.getCentreX() - width * 0.5f) * sc) / sc;
+    const float y0 = std::round((r.getCentreY() - height * 0.5f) * sc) / sc;
+    const float dot = pitch * 0.86f, corner = dot * 0.2f;
+
+    std::vector<const uint8_t *> glyphs;
+    for (auto &line : lines) {
+        auto padded = line.paddedRight(' ', cols);
+        for (int c = 0; c < cols; c++)
+            glyphs.push_back(lcdfont::glyph((uint32_t)padded[c]));
+    }
+
+    /* (round corners only on the lit dots: on the faint ones they would not show, and they are slow to fill) */
+    Path ghost, shade, ink;
+    for (int y = 0; y < dotRows; y++) {
+        const float top = y0 + (float)y * pitch + (float)(y / lcdfont::ROWS) * lineGap;
+        for (int x = 0; x < dotCols; x++) {
+            if (x % cell == lcdfont::COLS)
+                continue;
+            const uint8_t *glyph = glyphs[(size_t)((y / lcdfont::ROWS) * cols + x / cell)];
+            const bool on = (glyph[y % lcdfont::ROWS] >> (lcdfont::COLS - 1 - x % cell)) & 1;
+            const Rectangle<float> square(x0 + (float)x * pitch, top, dot, dot);
+            if (!on) {
+                ghost.addRectangle(square);
+                continue;
+            }
+            shade.addRectangle(square);
+            ink.addRoundedRectangle(square, corner);
+        }
+    }
+
+    /* the crystal sits above the backlight: the lit dots cast a soft shadow on it, down and to the right */
+    g.setColour(unlit);
+    g.fillPath(ghost);
+    g.setColour(lit.withMultipliedAlpha(0.12f));
+    g.fillPath(shade, AffineTransform::translation(pitch * 0.2f, pitch * 0.25f));
+    g.fillPath(shade, AffineTransform::translation(pitch * 0.4f, pitch * 0.45f));
+    g.setColour(lit);
+    g.fillPath(ink);
+}
+
 void drawLcd(Graphics &g, Rectangle<float> r, const String &line1, const String &line2, float lit)
 {
     /* the bezel: gloss black, its edge catching the light; the smoked glass in it */
@@ -387,31 +438,16 @@ void drawLcd(Graphics &g, Rectangle<float> r, const String &line1, const String 
     g.setColour(Colours::black.withAlpha(0.8f));
     g.drawRoundedRectangle(glass, 2.5f, 1.5f);
 
-    /* the dots: 20 x 2 characters of 5 x 7, the unlit ones faint, the lit ones glowing amber */
-    const auto area = glass.reduced(glass.getWidth() * 0.025f, glass.getHeight() * 0.14f);
-    const float pitch = jmin(area.getWidth() / (20.0f * 6.0f - 1.0f), area.getHeight() / 17.0f);
-    const float dot = pitch * 0.82f;
-    const float x0 = area.getCentreX() - pitch * (20.0f * 6.0f - 1.0f) * 0.5f, y0 = area.getCentreY() - pitch * 8.5f;
-    const String lines[2] = {line1, line2};
-    Path on, off;
-    for (int row = 0; row < 2; row++)
-        for (int ch = 0; ch < 20; ch++) {
-            const char c = ch < lines[row].length() ? (char)lines[row][ch] : ' ';
-            const uint8_t *glyph = lcdGlyph(c);
-            for (int col = 0; col < 5; col++)
-                for (int y = 0; y < 7; y++) {
-                    const float px = x0 + pitch * (float)(ch * 6 + col), py = y0 + pitch * (float)(row * 10 + y);
-                    ((glyph[col] >> y) & 1 ? on : off).addRectangle(px, py, dot, dot);
-                }
-        }
-    g.setColour(Colour(0xff2c1d0f).withAlpha(0.35f + 0.45f * lit));
-    g.fillPath(off);
+    /* the characters, OpenAM-01's dot matrix (its LcdFont.h): amber dots lit from behind, the unlit grid faint; a
+     * soft amber haze behind the text first, the light a lit LCD throws through its glass */
+    const auto text = glass.reduced(glass.getWidth() * 0.03f, glass.getHeight() * 0.10f);
     if (lit > 0.0f) {
-        g.setColour(Colour(0xffff8a1c).withAlpha(0.20f * lit));      /* (the glow around each lit dot) */
-        g.strokePath(on, PathStrokeType(pitch * 0.9f, PathStrokeType::curved, PathStrokeType::rounded));
+        g.setGradientFill(ColourGradient(Colour(0xffff8a1c).withAlpha(0.10f * lit), text.getCentreX(), text.getCentreY(),
+                                         Colours::transparentBlack, text.getRight(), text.getCentreY(), true));
+        g.fillRect(text);
     }
-    g.setColour(Colour(0xff3a2410).interpolatedWith(Colour(0xffffb347), lit));
-    g.fillPath(on);
+    drawDotMatrix(g, text, StringArray(line1, line2), 20, Colour(0xff3a2410).interpolatedWith(Colour(0xffffb347), lit),
+                  Colour(0xff2c1d0f).withAlpha(0.35f + 0.45f * lit));
     /* a reflection across the glass */
     g.setGradientFill(ColourGradient(Colours::white.withAlpha(0.07f), glass.getX(), glass.getY(), Colours::transparentWhite,
                                      glass.getX() + glass.getWidth() * 0.35f, glass.getBottom(), false));
