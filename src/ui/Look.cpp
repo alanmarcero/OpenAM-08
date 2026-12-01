@@ -9,12 +9,12 @@ namespace amui
 {
 using namespace juce;
 
-/* the fonts and the grain: plain pointers, made when first drawn and freed when the last editor closes. Never
- * function statics: those are freed while the host unloads the DLL, under Windows' loader lock (PROPHET 67's lesson) */
+// The fonts and grain tiles: made on first draw, freed when the last editor closes.
+// A function static would be freed at DLL unload, under the Windows loader lock (as found in PROPHET 67).
 struct Store
 {
     Typeface::Ptr t[4];
-    std::map<int, Image> grain;                       /* the anodising's grain tile, per pixel density */
+    std::map<int, Image> grain;                       // grain tiles per pixel scale
 };
 static Store *store = nullptr;
 static Store &get()
@@ -30,8 +30,6 @@ static Store &get()
 }
 UiResources::~UiResources()
 {
-    /* (the last editor closed: the fonts and the grain let go here, on the message thread, never when the host
-     * unloads the plugin: on Windows that runs under the loader's lock) */
     delete store;
     store = nullptr;
     Typeface::clearTypefaceCache();
@@ -72,7 +70,7 @@ void Look::drawPopupMenuBackground(Graphics &g, int w, int h)
     g.drawRect(0, 0, w, h, 1);
 }
 
-/* --------------------------------------------------------------------------------- the face --- */
+// --------------------------------------------------------------------------------- the face ---
 static const Image &grainTile(float sc)
 {
     const int key = roundToInt(sc * 4.0f);
@@ -93,7 +91,7 @@ static const Image &grainTile(float sc)
 
 void drawFace(Graphics &g, Rectangle<float> r, float sc)
 {
-    /* the metal, a shade lighter where the light falls (the top), and its grain */
+    // The metal, lighter at the top, then its grain.
     g.setGradientFill(ColourGradient(Colour(0xff1f2024), r.getX(), r.getY(), Colour(0xff0f1012), r.getX(), r.getBottom(), false));
     g.fillRect(r);
     ColourGradient sheen(Colours::white.withAlpha(0.045f), r.getX() + r.getWidth() * 0.3f, r.getY(), Colours::transparentWhite,
@@ -105,7 +103,6 @@ void drawFace(Graphics &g, Rectangle<float> r, float sc)
     g.setTiledImageFill(grainTile(sc), 0, 0, 1.0f);
     g.fillRect(r.transformedBy(AffineTransform::scale(jmax(sc, 0.25f))));
     g.restoreState();
-    /* the face's edges: a bright lip on top, shade below */
     g.setColour(Colours::white.withAlpha(0.10f));
     g.fillRect(r.withHeight(1.2f));
     g.setColour(Colours::black.withAlpha(0.55f));
@@ -129,7 +126,7 @@ void drawRackEar(Graphics &g, Rectangle<float> r)
     g.setGradientFill(ColourGradient(Colour(0xffc9cbce), r.getX(), r.getY(), Colour(0xff8c8f93), r.getRight(), r.getBottom(), false));
     g.fillRect(r);
     Random rnd(0xEA5);
-    for (float y = r.getY(); y < r.getBottom(); y += 1.3f) {   /* (brushed: a fine line every row, each its own shade) */
+    for (float y = r.getY(); y < r.getBottom(); y += 1.3f) {   // brushed: a fine line per row, each a random shade
         g.setColour((rnd.nextBool() ? Colours::white : Colours::black).withAlpha(0.025f + 0.05f * rnd.nextFloat()));
         g.fillRect(r.getX(), y, r.getWidth(), 0.7f);
     }
@@ -162,7 +159,7 @@ void drawLegend(Graphics &g, const String &s, Rectangle<float> r, float size, Ju
 
 void drawHeader(Graphics &g, Rectangle<float> r, const String &title)
 {
-    /* the stripes: printed ink, a little lighter on top */
+    // The two orange stripes.
     const float h = r.getHeight(), band = h * 0.40f;
     for (float y : {r.getY(), r.getBottom() - band}) {
         const auto s = Rectangle<float>(r.getX(), y, r.getWidth(), band);
@@ -183,7 +180,7 @@ void drawHeader(Graphics &g, Rectangle<float> r, const String &title)
 
 void drawLogo(Graphics &g, Rectangle<float> r)
 {
-    /* wide, open letters, the JP-08's logo's stance */
+    // Stretched wide, like the JP-08's logo.
     GlyphArrangement ga;
     ga.addLineOfText(font(Face::label, r.getHeight()).withExtraKerningFactor(0.10f), "OpenAM-08", 0.0f, 0.0f);
     Path p;
@@ -197,10 +194,10 @@ void drawLogo(Graphics &g, Rectangle<float> r)
     g.fillPath(p);
 }
 
-/* ------------------------------------------------------------------------------ the slider --- */
+// ------------------------------------------------------------------------------ the slider ---
 void drawSliderSlot(Graphics &g, Rectangle<float> track)
 {
-    /* the scale: nine lines either side, as the JP-08's */
+    // The scale: nine lines on each side, as on the JP-08.
     const float cx = track.getCentreX(), tw = 10.0f;
     g.setColour(col::legend.withAlpha(0.9f));
     for (int i = 0; i <= 8; i++) {
@@ -209,7 +206,6 @@ void drawSliderSlot(Graphics &g, Rectangle<float> track)
         g.fillRect(Rectangle<float>(w, t).withCentre({cx - 9.5f - w * 0.5f, y}));
         g.fillRect(Rectangle<float>(w, t).withCentre({cx + 9.5f + w * 0.5f, y}));
     }
-    /* the slot: deep, its lower lip catching the light */
     const auto slot = Rectangle<float>(9.0f, track.getHeight() + 34.0f).withCentre(track.getCentre());
     g.setColour(Colours::white.withAlpha(0.10f));
     g.fillRoundedRectangle(slot.translated(0.0f, 1.0f).expanded(0.8f), 4.0f);
@@ -223,7 +219,6 @@ void drawSliderCap(Graphics &g, Rectangle<float> track, float pos, bool touched)
 {
     const float cy = track.getBottom() - jlimit(0.0f, 1.0f, pos) * track.getHeight();
     const auto cap = Rectangle<float>(24.0f, 32.0f).withCentre({track.getCentreX(), cy});
-    /* its shadow on the panel, then the black body, a bevel on its top */
     for (int i = 0; i < 4; i++) {
         g.setColour(Colours::black.withAlpha(0.20f - 0.04f * (float)i));
         g.fillRoundedRectangle(cap.translated(1.5f + (float)i, 3.0f + 1.5f * (float)i).expanded((float)i), 4.0f + (float)i);
@@ -235,7 +230,6 @@ void drawSliderCap(Graphics &g, Rectangle<float> track, float pos, bool touched)
     g.setColour(Colours::black.withAlpha(0.6f));
     for (float k : {0.22f, 0.78f})
         g.fillRect(Rectangle<float>(cap.getWidth() - 6.0f, 1.0f).withCentre({cap.getCentreX(), cap.getY() + cap.getHeight() * k}));
-    /* the light: a bloom, the window, its hot centre */
     const auto win = Rectangle<float>(8.0f, 13.0f).withCentre(cap.getCentre());
     const float glow = touched ? 1.0f : 0.82f;
     g.setGradientFill(ColourGradient(col::orangeHi.withAlpha(0.42f * glow), win.getCentreX(), win.getCentreY(), Colours::transparentBlack,
@@ -248,8 +242,8 @@ void drawSliderCap(Graphics &g, Rectangle<float> track, float pos, bool touched)
     g.fillRoundedRectangle(win.reduced(2.6f, 4.2f), 1.0f);
 }
 
-/* -------------------------------------------------------------------------------- the knob --- */
-static constexpr float A0 = -2.618f, A1 = 2.618f;    /* a pot's travel: 300 degrees */
+// -------------------------------------------------------------------------------- the knob ---
+static constexpr float A0 = -2.618f, A1 = 2.618f;    // 300 degrees of travel
 float knobAngle(float pos) { return A0 + (A1 - A0) * jlimit(0.0f, 1.0f, pos); }
 
 void drawKnob(Graphics &g, Rectangle<float> r)
@@ -257,24 +251,23 @@ void drawKnob(Graphics &g, Rectangle<float> r)
     const float R = jmin(r.getWidth(), r.getHeight()) * 0.5f;
     const auto c = r.getCentre();
     const float rs = R * 0.93f, rc = R * 0.62f;
-    /* its shadow on the panel, soft, down and to the right */
     for (int i = 0; i < 6; i++) {
         g.setColour(Colours::black.withAlpha(0.15f - 0.022f * (float)i));
         const float s = rs * (1.0f + 0.07f * (float)i);
         g.fillEllipse(Rectangle<float>(s * 2.0f, s * 2.0f).withCentre(c.translated(R * (0.05f + 0.03f * (float)i), R * (0.10f + 0.05f * (float)i))));
     }
-    /* the black knurled skirt */
+    // The black knurled skirt.
     g.setGradientFill(ColourGradient(Colour(0xff36373b), c.x - rs * 0.6f, c.y - rs * 0.7f, Colour(0xff050506), c.x + rs * 0.7f, c.y + rs * 0.8f, true));
     g.fillEllipse(Rectangle<float>(rs * 2.0f, rs * 2.0f).withCentre(c));
     for (int i = 0; i < 48; i++) {
         const float a = MathConstants<float>::twoPi * (float)i / 48.0f;
-        const float lit = 0.5f + 0.5f * std::cos(a + 2.3f);     /* (the ridges catch the light on the upper left) */
+        const float lit = 0.5f + 0.5f * std::cos(a + 2.3f);     // the ridges are lit on the upper left
         g.setColour(Colours::white.withAlpha(0.03f + 0.10f * lit));
         g.drawLine(Line<float>(c.getPointOnCircumference(rc * 1.08f, a), c.getPointOnCircumference(rs * 0.98f, a)), 1.0f);
     }
     g.setColour(Colours::black.withAlpha(0.7f));
     g.drawEllipse(Rectangle<float>(rs * 2.0f, rs * 2.0f).withCentre(c), 1.0f);
-    /* the turned aluminium cap: rings, a sheen, its chamfer */
+    // The turned aluminium cap.
     g.setColour(Colours::black.withAlpha(0.65f));
     g.fillEllipse(Rectangle<float>(rc * 2.16f, rc * 2.16f).withCentre(c.translated(0.0f, R * 0.03f)));
     g.setGradientFill(ColourGradient(Colour(0xfff4f4f5), c.x - rc * 0.45f, c.y - rc * 0.55f, Colour(0xff9a9da2), c.x + rc * 0.8f, c.y + rc * 0.9f, true));
@@ -294,14 +287,14 @@ void drawKnobPointer(Graphics &g, Rectangle<float> r, float pos)
 {
     const float R = jmin(r.getWidth(), r.getHeight()) * 0.5f, a = knobAngle(pos);
     const auto c = r.getCentre();
-    /* a black line on the cap, carried on the skirt as a white notch */
+    // A black line on the cap, continued on the skirt as a white notch.
     g.setColour(Colour(0xff1c1d20));
     g.drawLine(Line<float>(c.getPointOnCircumference(R * 0.14f, a), c.getPointOnCircumference(R * 0.60f, a)), jmax(2.0f, R * 0.085f));
     g.setColour(col::legend);
     g.drawLine(Line<float>(c.getPointOnCircumference(R * 0.70f, a), c.getPointOnCircumference(R * 0.90f, a)), jmax(1.6f, R * 0.06f));
 }
 
-/* ------------------------------------------------------------------------------- the switch --- */
+// ------------------------------------------------------------------------------- the switch ---
 void drawSwitch(Graphics &g, Rectangle<float> r, int n, int pos)
 {
     g.setColour(Colours::white.withAlpha(0.13f));
@@ -325,17 +318,16 @@ void drawSwitch(Graphics &g, Rectangle<float> r, int n, int pos)
         g.fillRect(Rectangle<float>(lever.getWidth() - 6.0f, 1.0f).withCentre(lever.getCentre().translated(0.0f, (float)i * lh * 0.2f)));
 }
 
-/* ---------------------------------------------------------------------------------- the key --- */
+// ---------------------------------------------------------------------------------- the key ---
 void drawKey(Graphics &g, Rectangle<float> r, bool lit, bool down, bool over)
 {
     const float rad = r.getWidth() * 0.12f;
     const auto face = r.translated(0.0f, down ? 1.2f : 0.0f);
-    /* its shadow and its well in the panel */
     for (int i = 0; i < 4; i++) {
         g.setColour(Colours::black.withAlpha((down ? 0.10f : 0.17f) - 0.03f * (float)i));
         g.fillRoundedRectangle(r.translated(1.0f + (float)i * 0.6f, (down ? 1.5f : 3.0f) + (float)i).expanded((float)i * 0.8f), rad + (float)i);
     }
-    if (lit) {                                   /* the light through it: a bloom around, warm in the middle */
+    if (lit) {
         g.setGradientFill(ColourGradient(col::orange.withAlpha(0.42f), face.getCentreX(), face.getCentreY(), Colours::transparentBlack,
                                          face.getCentreX() + face.getWidth() * 0.95f, face.getCentreY(), true));
         g.fillRoundedRectangle(face.expanded(face.getWidth() * 0.32f), rad * 3.0f);
@@ -370,7 +362,7 @@ void drawLed(Graphics &g, Point<float> c, float size, float level)
     g.fillEllipse(Rectangle<float>(size * 0.36f, size * 0.3f).withCentre(c.translated(-size * 0.14f, -size * 0.17f)));
 }
 
-/* ---------------------------------------------------------------------------------- the LCD --- */
+// ---------------------------------------------------------------------------------- the LCD ---
 void drawDotMatrix(juce::Graphics &g, juce::Rectangle<float> r, const juce::StringArray &lines, int cols, juce::Colour lit,
                    juce::Colour unlit)
 {
@@ -424,7 +416,7 @@ void drawDotMatrix(juce::Graphics &g, juce::Rectangle<float> r, const juce::Stri
 
 void drawLcd(Graphics &g, Rectangle<float> r, const String &line1, const String &line2, float lit)
 {
-    /* the bezel: gloss black, its edge catching the light; the smoked glass in it */
+    // The bezel, then the smoked glass.
     g.setColour(Colours::black.withAlpha(0.5f));
     g.fillRoundedRectangle(r.translated(1.5f, 3.0f).expanded(1.0f), 6.0f);
     g.setGradientFill(ColourGradient(Colour(0xff2b2c30), 0.0f, r.getY(), Colour(0xff060607), 0.0f, r.getBottom(), false));
@@ -438,9 +430,8 @@ void drawLcd(Graphics &g, Rectangle<float> r, const String &line1, const String 
     g.setColour(Colours::black.withAlpha(0.8f));
     g.drawRoundedRectangle(glass, 2.5f, 1.5f);
 
-    /* the characters, OpenAM-01's dot matrix (its LcdFont.h): amber dots lit from behind, the unlit grid faint; a
-     * soft amber haze behind the text first, the light a lit LCD throws through its glass */
-    const auto text = glass.reduced(glass.getWidth() * 0.03f, glass.getHeight() * 0.10f);
+    // OpenAM-01's dot matrix (LcdFont.h), over a soft amber glow from the backlight.
+    const auto text = glass.reduced(glass.getWidth() * 0.015f, glass.getHeight() * 0.08f);
     if (lit > 0.0f) {
         g.setGradientFill(ColourGradient(Colour(0xffff8a1c).withAlpha(0.10f * lit), text.getCentreX(), text.getCentreY(),
                                          Colours::transparentBlack, text.getRight(), text.getCentreY(), true));
@@ -448,16 +439,14 @@ void drawLcd(Graphics &g, Rectangle<float> r, const String &line1, const String 
     }
     drawDotMatrix(g, text, StringArray(line1, line2), 20, Colour(0xff3a2410).interpolatedWith(Colour(0xffffb347), lit),
                   Colour(0xff2c1d0f).withAlpha(0.35f + 0.45f * lit));
-    /* a reflection across the glass */
     g.setGradientFill(ColourGradient(Colours::white.withAlpha(0.07f), glass.getX(), glass.getY(), Colours::transparentWhite,
                                      glass.getX() + glass.getWidth() * 0.35f, glass.getBottom(), false));
     g.fillRoundedRectangle(glass, 2.5f);
 }
 
-/* ------------------------------------------------------------------------------- the ribbon --- */
+// ------------------------------------------------------------------------------- the ribbon ---
 void drawRibbon(Graphics &g, Rectangle<float> r, float v, bool touched, bool centre)
 {
-    /* the frame: a raised rim of black plastic, a soft shadow under it */
     for (int i = 0; i < 4; i++) {
         g.setColour(Colours::black.withAlpha(0.18f - 0.04f * (float)i));
         g.fillRoundedRectangle(r.translated(1.5f + (float)i, 3.0f + (float)i).expanded((float)i), 10.0f + (float)i);
@@ -466,7 +455,6 @@ void drawRibbon(Graphics &g, Rectangle<float> r, float v, bool touched, bool cen
     g.fillRoundedRectangle(r, 10.0f);
     g.setColour(Colours::white.withAlpha(0.14f));
     g.drawRoundedRectangle(r.reduced(0.7f), 10.0f, 1.0f);
-    /* the strip: rubber, dull, a little sheen down its middle */
     const auto strip = r.reduced(r.getWidth() * 0.2f, r.getWidth() * 0.16f).withTrimmedRight(r.getWidth() * 0.06f);
     g.setColour(Colour(0xff050506));
     g.fillRoundedRectangle(strip.expanded(2.0f), 4.0f);
@@ -476,7 +464,7 @@ void drawRibbon(Graphics &g, Rectangle<float> r, float v, bool touched, bool cen
         g.setColour(col::legend.withAlpha(0.35f));
         g.fillRect(Rectangle<float>(strip.getWidth() * 0.6f, 1.5f).withCentre(strip.getCentre()));
     }
-    /* the light along its side: dim, bright where it is held */
+    // The side light, bright where the ribbon is held.
     const auto led = Rectangle<float>(3.0f, strip.getHeight()).withPosition(strip.getRight() + r.getWidth() * 0.07f, strip.getY());
     g.setColour(col::orangeDeep.withAlpha(0.35f));
     g.fillRoundedRectangle(led, 1.5f);
@@ -489,7 +477,7 @@ void drawRibbon(Graphics &g, Rectangle<float> r, float v, bool touched, bool cen
     g.fillRoundedRectangle(strip.withY(y - 10.0f).withHeight(20.0f).getIntersection(strip), 3.0f);
 }
 
-/* -------------------------------------------------------------------------------- the icons --- */
+// -------------------------------------------------------------------------------- the icons ---
 void drawWaveIcon(Graphics &g, Rectangle<float> r, int shape, float thick)
 {
     Path p;
@@ -536,7 +524,7 @@ void drawWaveIcon(Graphics &g, Rectangle<float> r, int shape, float thick)
         p.lineTo(x1, y1);
         break;
     }
-    default: {                                  /* noise: strokes of every height around the middle */
+    default: {                                  // noise: vertical strokes of varied height
         static const float H[9] = {0.35f, 0.8f, 0.5f, 1.0f, 0.62f, 0.9f, 0.4f, 0.72f, 0.3f};
         for (int i = 0; i < 9; i++) {
             const float x = x0 + (x1 - x0) * ((float)i + 0.5f) / 9.0f, h = H[i] * (y1 - y0) * 0.5f;

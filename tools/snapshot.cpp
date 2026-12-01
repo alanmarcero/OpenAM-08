@@ -1,16 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (FAKE5), OpenAM-08 changes Alan Marcero */
-/* The plugin driven as a host drives it, then a picture of the editor (a PNG) without a window:
- *   - notes through processBlock, the state out and back in;
- *   - a MIDI CC mapping (as the Open plugins'): CC 74, the JP-08's VCF CUTOFF, moves the sound and not the host's
- *     parameter, and the mapping comes back with the state;
- *   - a MIDI program change plays the new patch at once, and the host's program follows; bank select reaches 8-8;
- *   - PREV and NEXT go round every patch and across the banks;
- *   - every fader dragged up with the left button moves its parameter.
- *   - IMPORT takes a zipped backup (into a folder of the test's own), its presets play its patches.
- *   OpenAm08Shot out.png [scale] [program] [lit] [x y w h]
- * scale: the editor is W x H times scale (0.75: the default window). lit: keys and LEDs lit, DUAL, a touched control
- * on the LCD. x y w h: only that part of the panel (panel units), for close-ups. */
+// Drives the plugin as a host, checks it, then writes a PNG of the editor without a window.
+//   OpenAm08Shot out.png [scale] [program] [lit] [x y w h]
+// scale: a fraction of W x H; 0.75 is the default window.
+// lit: lights the keys and LEDs, sets DUAL and shows a touched control on the LCD.
+// x y w h: a panel area in panel units, for close-ups.
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "WindowSize.h"
@@ -25,7 +19,7 @@ static void check(bool ok, const char *what)
 int main(int argc, char **argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
-    /* the editor saves its size for the next window; the user's saved size comes back at the end */
+    // The editor saves its window size. Restore the user's saved size at the end.
     const juce::File sizeFile = winsize::file("OpenAM-08");
     const bool sizeSaved = sizeFile.existsAsFile();
     const juce::String savedSize = sizeFile.loadFileAsString();
@@ -82,11 +76,10 @@ int main(int argc, char **argv)
               "the CC mappings come back with the state");
     }
     {
-        /* a program change: the new patch plays at once (the notes in the same block), the host follows */
-        proc.setCurrentProgram(44);              /* 6-5: POLY1 */
+        proc.setCurrentProgram(44);              // 6-5: POLY1
         block({});
         juce::MidiBuffer m;
-        m.addEvent(juce::MidiMessage::programChange(1, 47), 0);   /* 6-8: UNISON */
+        m.addEvent(juce::MidiMessage::programChange(1, 47), 0);   // 6-8: UNISON
         m.addEvent(juce::MidiMessage::noteOn(1, 48, (juce::uint8)100), 1);
         block(m);
         check(proc.voicesNow.load() == 24, "a program change plays at once (6-8, UNISON: every voice on one key)");
@@ -102,7 +95,7 @@ int main(int argc, char **argv)
         check(proc.programName(am::UPPER) == "8-8", "bank select 0 and program change 63: 8-8");
     }
     {
-        /* IMPORT a zipped JP-08 backup (the 88 files of patches/), into a folder of the test's own */
+        // IMPORT a zip of the 88 files in patches/ into a temporary folder.
         const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("OpenAM-08 import test");
         folder.deleteRecursively();
         folder.createDirectory();
@@ -125,7 +118,7 @@ int main(int argc, char **argv)
               "the backup's patch preset 6 plays the backup's own 5-7 over 4-5");
         zipFile.deleteFile();
         folder.deleteRecursively();
-        proc.setPatchFolder(folder.getNonexistentSibling());   /* (the rest of the run: no user patches) */
+        proc.setPatchFolder(folder.getNonexistentSibling());   // no user patches for the rest of the run
         proc.recallPreset(0);
         proc.setValue(am::perfParam(am::KEY_MODE), am::KM_WHOLE);
     }
@@ -144,7 +137,7 @@ int main(int argc, char **argv)
         proc.setCurrentProgram(prog);
         panel->bank = prog / 8;
         if (lit) {
-            /* cache the slow background first: a touched control leaves the LCD soon */
+            // Cache the slow background first; a touched control leaves the LCD soon.
             ed->createComponentSnapshot(ed->getLocalBounds());
             proc.setValue(am::perfParam(am::KEY_MODE), am::KM_DUAL);
             proc.setValue(am::perfParam(am::HOLD), 1);
@@ -152,7 +145,7 @@ int main(int argc, char **argv)
             proc.setValue(am::perfParam(am::CHORUS), am::CH_JUNO1);
             proc.recallPreset(5);
             panel->lastPreset = 5;
-            proc.lfoNow[am::UPPER] = 1.0f;       /* (the LFO's top; no block runs after this) */
+            proc.lfoNow[am::UPPER] = 1.0f;       // the LFO peak; no block runs after this
             panel->touch(am::partParam(am::UPPER, am::CUTOFF));
         }
     }
@@ -202,7 +195,7 @@ int main(int argc, char **argv)
             };
             k->mouseDown(at(0.0f, false));
             k->mouseDrag(at(-60.0f, true));
-            if (!changed())                          /* (a fader already at the top: down instead) */
+            if (!changed())                          // a fader at the top: drag down instead
                 k->mouseDrag(at(60.0f, true));
             k->mouseUp(at(0.0f, false));
             n++;

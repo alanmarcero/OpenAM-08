@@ -15,7 +15,7 @@ struct Record {
     std::string key, value;
 };
 
-/* the records "KEY(VALUE);", CR LF and the key's padding left out */
+// The "KEY(VALUE);" records, without CR LF or the key's padding.
 std::vector<Record> records(const char *text, size_t len)
 {
     std::vector<Record> out;
@@ -38,7 +38,7 @@ std::vector<Record> records(const char *text, size_t len)
     return out;
 }
 
-/* a number as the JP-08 reads it: '-' and digits only, else nothing */
+// As the JP-08 reads a number: an optional '-', then digits only.
 bool number(const std::string &s, int &v)
 {
     const size_t digits = s.find_first_not_of("0123456789", s.size() > 0 && s[0] == '-' ? 1 : 0);
@@ -48,7 +48,6 @@ bool number(const std::string &s, int &v)
     return true;
 }
 
-/* the name's characters into a field of n, padded with spaces */
 void nameInto(char *field, int n, const std::string &s)
 {
     std::memset(field, ' ', (size_t)n);

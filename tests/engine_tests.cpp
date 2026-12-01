@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Alan Marcero (AM-08) */
-/* AM-08's engine, alone: the 88 backup files read and written back byte for byte, every patch played at two sample
- * rates, the assign modes, VOICES, the key modes, the arpeggio, the sequencer's patterns, the filter's
- * self-oscillation, the chorus and the delay, and the block size never changing the sound.   engine_tests [--levels] */
+// Engine tests, without JUCE.
+//   engine_tests [--levels]   (--levels prints each factory patch's peak and RMS)
 #include "Engine.h"
 #include "Presets.h"
 #include "Prm.h"
@@ -27,7 +26,7 @@ static int fails = 0;
     } while (0)
 
 struct Stats {
-    float peak = 0.0f, rms = 0.0f, side = 0.0f;      /* side: the RMS of L - R */
+    float peak = 0.0f, rms = 0.0f, side = 0.0f;      // side: the RMS of L - R
     bool nan = false;
 };
 
@@ -68,7 +67,7 @@ static std::string patchPath(const char *name, int n)
     return path;
 }
 
-/* a plain sound to test with: a sawtooth through the open filter, the envelope's sustain full */
+// A plain test sound: two sawtooths, the filter open, full sustain.
 static Program testPatch(std::initializer_list<std::pair<int, int>> kv)
 {
     Program p;
@@ -96,8 +95,8 @@ static Engine *fresh(float sr, const Program &p)
 }
 
 
-/* the pitch of what plays (Hz, from the rising zero crossings over a second) and its brightness (the RMS of the
- * difference between samples against the RMS: higher is brighter) */
+// Pitch in Hz from the rising zero crossings over one second.
+// bright: the RMS of the sample differences over the RMS; higher is brighter.
 static float pitchOf(Engine &e, float sr, float *bright = nullptr)
 {
     const int n = (int)sr;
@@ -125,7 +124,6 @@ int main(int argc, char **argv)
     const bool levels = argc > 1 && std::strcmp(argv[1], "--levels") == 0;
     const float SR = 44100.0f;
 
-    /* the backup: 64 patches named by slot, 8 presets, 16 patterns, each written back byte for byte */
     CHECK(NFACTORY == 64, "the factory bank has %d patches", NFACTORY);
     int same = 0;
     for (int i = 0; i < NFACTORY; i++) {
@@ -154,7 +152,6 @@ int main(int argc, char **argv)
           "pattern 15: scale %d, last step %d; pattern 6 step 3: %d", FACTORY_PATTERNS[14].scale,
           FACTORY_PATTERNS[14].lastStep, FACTORY_PATTERNS[5].sw[2]);
 
-    /* the JP-08 reader's rules: a file without a record is none, a record missing or out of range gets the default */
     {
         Program p;
         CHECK(!patchParse("hello\r\nworld", 12, p), "a file with no record reads as a patch");
@@ -163,13 +160,12 @@ int main(int argc, char **argv)
         CHECK(p.p[CUTOFF] == 255 && p.p[RESO] == 77 && p.p[OSC2_TUNE] == 128,
               "an odd patch: cutoff %d (300 is out of range), resonance %d, tune %d", p.p[CUTOFF], p.p[RESO], p.p[OSC2_TUNE]);
     }
-    /* OSC2 RANGE: the JP-08's semitone table, its detents at the octaves */
     CHECK(osc2Semitones(0) == -36 && osc2Semitones(30) == -24 && osc2Semitones(91) == -12 && osc2Semitones(165) == 0 &&
               osc2Semitones(227) == 12 && osc2Semitones(255) == 24,
           "OSC2 RANGE: %d %d %d %d %d %d", osc2Semitones(0), osc2Semitones(30), osc2Semitones(91), osc2Semitones(165),
           osc2Semitones(227), osc2Semitones(255));
 
-    /* tuning: A4 at 8' is 440 Hz, a range up doubles it, VCO-2's RANGE 165 is VCO-1's unison, MASTER TUNE moves it */
+    // Tuning: A4 at 8' is 440 Hz; VCO-2 RANGE 165 is unison with VCO-1.
     {
         const Program sine = testPatch({{OSC1_WAVE, W1_SINE}, {MIX, 0}});
         Engine &e = *fresh(SR, sine);
@@ -193,7 +189,6 @@ int main(int argc, char **argv)
                   std::fabs(low - 433.0f) < 2.0f,
               "tuning: A4 %.1f, 4' %.1f, VCO-2 %.1f, MASTER TUNE 433 %.1f", a4, a5, a4two, low);
     }
-    /* the CUTOFF knob opens the filter in order (a sawtooth gets brighter all the way up) */
     {
         float last = 0.0f;
         bool rising = true;
@@ -209,8 +204,7 @@ int main(int argc, char **argv)
         CHECK(rising, "the cutoff knob does not brighten the sound in order");
     }
 
-    /* every patch: a chord (one note in SOLO and UNISON) at 44.1 and 96 kHz: no NaN, no runaway, not silent, quiet
-     * after its release */
+    // Every patch plays a chord (one note in SOLO and UNISON) at 44.1 and 96 kHz.
     if (levels)
         std::printf("patch  assign   peak    rms\n");
     for (int i = 0; i < NFACTORY; i++)
@@ -233,7 +227,6 @@ int main(int argc, char **argv)
                             a.peak, a.rms);
         }
 
-    /* the assign modes, 24 voices: POLY1 and POLY2 a voice a key, SOLO one, UNISON every voice on one key */
     {
         const int chord[4] = {48, 55, 60, 64};
         for (int mode : {AS_POLY1, AS_POLY2, AS_SOLO}) {
@@ -249,7 +242,7 @@ int main(int argc, char **argv)
         u.noteOn(60, 100);
         play(u, SR, 0.1f);
         CHECK(u.voicesSounding() == 24, "UNISON: %d voices on one key", u.voicesSounding());
-        /* POLY2: a key played again gets its own voice back (no other voice is taken) */
+        // POLY2: a repeated key gets its own voice back.
         Engine &p2 = *fresh(SR, testPatch({{ASSIGN, AS_POLY2}, {ENV2_R, 200}}));
         p2.noteOn(60, 100);
         play(p2, SR, 0.1f);
@@ -258,7 +251,7 @@ int main(int argc, char **argv)
         p2.noteOn(60, 100);
         play(p2, SR, 0.05f);
         CHECK(p2.voicesSounding() == 1, "POLY2: a key played again sounds on %d voices", p2.voicesSounding());
-        /* POLY1: the next voice in turn, while the last one's release rings on */
+        // POLY1: a repeated key takes the next voice; the last voice's release continues.
         Engine &p1 = *fresh(SR, testPatch({{ASSIGN, AS_POLY1}, {ENV2_R, 200}}));
         p1.noteOn(60, 100);
         play(p1, SR, 0.1f);
@@ -270,7 +263,7 @@ int main(int argc, char **argv)
               p1.voicesSounding());
     }
 
-    /* VOICES: 4 to 24; more keys than voices take the oldest */
+    // VOICES 4 to 24: extra keys take the oldest voices.
     for (int vi = 0; vi < NVOICES; vi++) {
         Engine &e = *fresh(SR, testPatch({}));
         e.setParam(perfParam(VOICES), vi);
@@ -280,7 +273,7 @@ int main(int argc, char **argv)
         CHECK(e.voicesSounding() == POLY_VOICES[vi], "VOICES %d: %d sound for 30 keys", POLY_VOICES[vi], e.voicesSounding());
     }
 
-    /* the key modes: DUAL two voices a key and half the voices each part; SPLIT LOWER under the split point */
+    // DUAL: half the voices per part. SPLIT: LOWER below the split point.
     {
         Engine &d = *fresh(SR, testPatch({}));
         d.setParam(perfParam(KEY_MODE), KM_DUAL);
@@ -309,7 +302,7 @@ int main(int argc, char **argv)
               low.rms, high.rms);
     }
 
-    /* the arpeggio: a short sound held as a chord dies away, arpeggiated it goes on; HOLD keeps it after the keys */
+    // ARPEGGIO keeps a short sound going while the chord is held; HOLD keeps it after key-up.
     {
         const Program pluck = testPatch({{ENV2_D, 40}, {ENV2_S, 0}, {ENV2_R, 20}});
         Engine &plain = *fresh(SR, pluck);
@@ -336,7 +329,7 @@ int main(int argc, char **argv)
         CHECK(held.rms > 0.004f && after.rms < 0.002f, "ARPEGGIO HOLD: held %.4f, after %.4f", held.rms, after.rms);
     }
 
-    /* the sequencer: every pattern plays with no key held, its steps go round at the tempo, and it stops */
+    // Every pattern plays with no key held, then stops.
     for (int pt = 0; pt < NPATTERN; pt++) {
         Engine &e = *fresh(SR, testPatch({}));
         for (int i = 0; i < NPATTERN; i++)
@@ -353,7 +346,7 @@ int main(int argc, char **argv)
         CHECK(e.voicesSounding() == 0, "pattern %d: %d voices after STOP", pt + 1, e.voicesSounding());
     }
     {
-        /* 120 BPM in sixteenths: eight steps a second */
+        // 120 BPM in sixteenths is eight steps per second.
         Engine &e = *fresh(SR, testPatch({}));
         e.setPattern(0, FACTORY_PATTERNS[0]);
         e.setParam(perfParam(HOST_SYNC), 0);
@@ -362,7 +355,7 @@ int main(int argc, char **argv)
         CHECK(e.seqStep() == 8, "the sequencer at 120 BPM: step %d after a second (8 wanted)", e.seqStep());
     }
 
-    /* the VCF rings on its own at full RESONANCE (VCO-2 a 0.3 Hz LFO under a high HPF: nothing else gets through) */
+    // The VCF self-oscillates at full RESONANCE. The 0.3 Hz VCO-2 under a high HPF adds no other sound.
     {
         const Program ring = testPatch({{MIX, 255}, {OSC2_WAVE, W2_LO_SINE}, {OSC2_RANGE, 0}, {HPF, 255}, {CUTOFF, 150},
                                         {RESO, 255}});
@@ -377,7 +370,6 @@ int main(int argc, char **argv)
         CHECK(on.rms > 0.02f && off.rms < 0.002f, "self-oscillation: RES 255 %.4f, RES 0 %.4f", on.rms, off.rms);
     }
 
-    /* the chorus: OFF leaves the voices in the middle, JUNO and CE-1 spread them */
     for (int mode : {CH_OFF, CH_JUNO1, CH_JUNO2, CH_JUNO12, CH_CE1}) {
         Engine &e = *fresh(SR, testPatch({}));
         e.setParam(perfParam(CHORUS), mode);
@@ -387,7 +379,6 @@ int main(int argc, char **argv)
         CHECK(!s.nan && wide == (mode != CH_OFF), "chorus %d: side %.4f against %.4f", mode, s.side, s.rms);
     }
 
-    /* the delay: a short note comes back after it has died away */
     {
         const Program blip = testPatch({{ENV2_D, 30}, {ENV2_S, 0}, {ENV2_R, 10}, {DELAY_LEVEL, 15}, {DELAY_TIME, 10},
                                         {DELAY_FEEDBACK, 8}});
@@ -408,7 +399,6 @@ int main(int argc, char **argv)
         CHECK(echo.rms > 0.003f && none.rms < 1e-4f, "delay: echoes %.4f, without %.4f", echo.rms, none.rms);
     }
 
-    /* the block size never changes the sound */
     {
         std::vector<float> ref;
         for (int block : {512, 1, 7, 64, 333}) {

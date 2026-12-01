@@ -1,8 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (FAKE5), AM-08 changes Alan Marcero */
-/* AM-08's building blocks, FAKE5's (from PROPHET 67's and REEVES' engine): the band-limited step and ramp (a windowed
- * sinc's step over 16 samples, each corner placed to 1/1024 of a sample, -80 dB of aliasing), an oscillator with hard
- * sync built on them, a polyphase half-band for the 2x and 4x, and small helpers. */
+// FAKE5's building blocks, from PROPHET 67's and REEVES' engine. The band-limited steps and ramps alias at -80 dB.
 #pragma once
 #include <cmath>
 #include <cstdint>
@@ -102,8 +100,7 @@ struct BlRing {
 };
 
 /* ----------------------------------------------------------- the waveforms --- */
-/* The JP-08's oscillator shapes, -1..1 over a phase 0..1. The pulse's width pw is the part of the cycle it is high
- * (its square is the pulse at 48.5 %, as the JP-08's); its offset keeps it centred. */
+// The JP-08's oscillator shapes, -1..1 over a phase of 0..1. dc centres the pulse.
 enum Shape : uint8_t { SH_SINE, SH_TRI, SH_SAW, SH_PULSE };
 struct Wave {
     Shape shape = SH_SAW;
@@ -126,8 +123,7 @@ struct Wave {
     }
 };
 
-/* An oscillator: its phase, its ring. tick() steps it a sample, a correction for every corner it passed: the steps
- * of the sawtooth and the pulse, the triangle's bends (BLAMP) */
+// tick() corrects each corner it passed: BLEP for steps, BLAMP for the triangle's bends.
 struct Osc {
     float ph = 0.0f;
     BlRing r;
@@ -136,7 +132,7 @@ struct Osc {
         ph = 0.0f;
         r.clear();
     }
-    /* the corners inside the cycle between phases a and b (b reached ago samples before now) */
+    // ago: the samples since the phase reached b.
     inline void corners(const float *tab, const Wave &w, float a, float b, float inc, float ago)
     {
         if (w.shape == SH_PULSE && a < w.pw && b >= w.pw)
@@ -192,7 +188,7 @@ inline float hbAp4(float x, float *t, const float *a)
     t[4] = y3;
     return y3;
 }
-/* a 2x stage down (two in, one out), through the half-band */
+// A 2x decimator: two samples in, one out.
 struct HalfBand {
     float d0[5] = {}, d1[5] = {}, dp = 0.0f;
     inline float down(float a, float b)

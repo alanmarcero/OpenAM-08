@@ -11,18 +11,16 @@ using Panel = Am08Panel;
 
 namespace
 {
-constexpr double SHOW_FOR = 1.6;                       /* a touched control on the LCD: seconds */
-/* the rows: their headers' tops, their legends, the sliders' travel, the knobs' centres */
+constexpr double SHOW_FOR = 1.6;                       // seconds the LCD shows a touched control
+// Row y positions; top and bottom bound the slider travel.
 struct RowGeo {
     float header, legend, top, bottom, knob;
 };
 constexpr RowGeo ROWS[3] = {{92, 128, 160, 284, 222}, {322, 358, 390, 514, 452}, {552, 588, 0, 0, 638}};
 constexpr float KEY_Y = 762.0f, SMALL_Y = 840.0f;
-constexpr float PAD = 0.18f;                           /* a knob's part of its component: room for its shadow */
+constexpr float PAD = 0.18f;                           // knob inset per side (a fraction of the width), for the shadow
 
-/* ------------------------------------------------------------------------- a parameter's control --- */
-/* a control of one parameter: a part's patch parameter (the part UPPER/LOWER shows) or a fixed one. A right click maps
- * a MIDI controller to it, the wheel steps it, a double click sets its default, the LCD shows it while it is touched */
+// ------------------------------------------------------------------------- a parameter's control ---
 class Control : public juce::Component, public Panel::Live
 {
 public:
@@ -94,7 +92,7 @@ public:
 
 protected:
     virtual void press(const juce::MouseEvent &) {}
-    /* dy: how far the mouse went up since the press */
+    // dy: the upward mouse travel since the press.
     virtual void drag(const juce::MouseEvent &e, float dy) = 0;
 
     Panel &panel;
@@ -103,7 +101,7 @@ protected:
     bool right = false;
 };
 
-/* -------------------------------------------------------------------------------- a fader --- */
+// -------------------------------------------------------------------------------- a fader ---
 class Fader : public Control
 {
 public:
@@ -118,8 +116,8 @@ private:
     }
 };
 
-/* --------------------------------------------------------------------------------- a knob --- */
-/* a pot (steps 0) or a rotary switch of so many positions; its body drawn once at the screen's density */
+// --------------------------------------------------------------------------------- a knob ---
+// steps: 0 for a pot, else the switch positions.
 class Knob : public Control
 {
 public:
@@ -153,7 +151,7 @@ private:
     float bodyScale = 0.0f;
 };
 
-/* ------------------------------------------------------------------------ a slide switch --- */
+// ------------------------------------------------------------------------ a slide switch ---
 class Slide : public Control
 {
 public:
@@ -166,7 +164,6 @@ public:
 private:
     void press(const juce::MouseEvent &e) override
     {
-        /* a click above the lever moves it up a position, below it down */
         const int n = def().hi - def().lo + 1;
         const float lever = (float)getHeight() * (1.0f - ((float)(get() - def().lo) + 0.5f) / (float)n);
         set(get() + (e.position.y < lever ? 1 : -1));
@@ -179,7 +176,7 @@ private:
     }
 };
 
-/* ------------------------------------------------------------------------------ VOLUME --- */
+// ------------------------------------------------------------------------------ VOLUME ---
 class Volume : public juce::Component, public Panel::Live
 {
 public:
@@ -229,9 +226,9 @@ private:
     float shown = -1.0f, start = 0.0f;
 };
 
-/* --------------------------------------------------------------------------------- a key --- */
-/* a key: lit as its lambda says. onDown on the press (shift held or not); held, it repeats it (repeats) or does
- * onHold once; onUp on the release (held: onHold was done) */
+// --------------------------------------------------------------------------------- a key ---
+// Held, the key repeats onDown (repeats) or runs onHold once.
+// onUp gets whether onHold ran.
 class Key : public juce::Component, public Panel::Live, private juce::Timer
 {
 public:
@@ -239,6 +236,7 @@ public:
     std::function<void(bool)> onDown;
     std::function<void()> onHold;
     std::function<void(bool)> onUp;
+    std::function<void(juce::Component &)> onMenu;   // a right click: the MIDI CC menu of the parameter it switches
     bool repeats = false;
     void paint(juce::Graphics &g) override { drawKey(g, getLocalBounds().toFloat().reduced(2.0f, 3.0f), shownLit, isMouseButtonDown(), isMouseOver()); }
     void poll() override
@@ -251,6 +249,12 @@ public:
     }
     void mouseDown(const juce::MouseEvent &e) override
     {
+        right = e.mods.isPopupMenu();
+        if (right) {
+            if (onMenu)
+                onMenu(*this);
+            return;
+        }
         held = false;
         if (onDown)
             onDown(e.mods.isShiftDown());
@@ -261,8 +265,9 @@ public:
     void mouseUp(const juce::MouseEvent &) override
     {
         stopTimer();
-        if (onUp)
+        if (onUp && !right)
             onUp(held);
+        right = false;
         repaint();
     }
     void mouseEnter(const juce::MouseEvent &) override { repaint(); }
@@ -275,23 +280,22 @@ private:
             stopTimer();
             return;
         }
-        if (!repeats) {                          /* held: the second action, once */
+        if (!repeats) {
             stopTimer();
             held = true;
             if (onHold)
                 onHold();
             return;
         }
-        startTimer(110);                         /* (held: on it runs) */
+        startTimer(110);
         if (onDown)
             onDown(false);
     }
     std::function<bool()> isLit;
-    bool shownLit = false, held = false;
+    bool shownLit = false, held = false, right = false;
 };
 
-/* ------------------------------------------------------------------------------ a ribbon --- */
-/* C1 bends the pitch (back to the middle when let go), C2 modulates (back to none) */
+// ------------------------------------------------------------------------------ a ribbon ---
 class Ribbon : public juce::Component, public Panel::Live
 {
 public:
@@ -329,7 +333,7 @@ private:
     float value = 0.5f;
 };
 
-/* -------------------------------------------------------------------------------- an LED --- */
+// -------------------------------------------------------------------------------- an LED ---
 class Led : public juce::Component, public Panel::Live
 {
 public:
@@ -349,7 +353,7 @@ private:
     float shown = -1.0f;
 };
 
-/* --------------------------------------------------------------------------------- the LCD --- */
+// --------------------------------------------------------------------------------- the LCD ---
 class Lcd : public juce::Component
 {
 public:
@@ -366,7 +370,7 @@ private:
     Panel &panel;
 };
 
-/* the stepped knobs' marks: icons (an Icon) or words */
+// Icons for the stepped knobs' marks; -1 shows the word.
 const int LFO_ICONS[NLFOWAVE] = {IC_SINE, IC_TRI, IC_RSAW, IC_SQUARE, -1, IC_NOISE};
 const int VCO1_ICONS[NOSC1WAVE] = {IC_SINE, IC_TRI, IC_SAW, IC_PULSE, IC_SQUARE, IC_NOISE};
 const int VCO2_ICONS[NOSC2WAVE] = {IC_SINE, IC_SAW, IC_PULSE, IC_SINE, IC_SAW, IC_PULSE};
@@ -398,7 +402,7 @@ Panel::~Am08Panel()
     setLookAndFeel(nullptr);
 }
 
-/* ------------------------------------------------------------------------------- the LCD --- */
+// ------------------------------------------------------------------------------- the LCD ---
 void Panel::touch(int p)
 {
     shownParam = p;
@@ -415,7 +419,7 @@ void Panel::message(const juce::String &m)
 
 juce::String Panel::lcdLine(int row) const
 {
-    const auto fit = [](juce::String a, const juce::String &b) {   /* a left, b right, in twenty */
+    const auto fit = [](juce::String a, const juce::String &b) {   // a left, b right, in 20 characters
         a = a.substring(0, juce::jmax(0, 19 - b.length()));
         return a + juce::String::repeatedString(" ", juce::jmax(1, 20 - a.length() - b.length())) + b;
     };
@@ -455,7 +459,7 @@ juce::String Panel::lcdLine(int row) const
     return fit(juce::String(mode == KM_DUAL ? "DUAL " : "SPLIT ") + "U:" + proc.programName(UPPER), "L:" + proc.programName(LOWER));
 }
 
-/* ----------------------------------------------------------------------------- the patches --- */
+// ----------------------------------------------------------------------------- the patches ---
 void Panel::stepPatch(int d)
 {
     const int part = proc.editPart.load(), n = proc.programCount();
@@ -523,7 +527,7 @@ void Panel::stepKeys(juce::Component *c, int step, std::function<void()> down, s
     };
     if (step < 8)
         return;
-    k->onHold = [this, step] {                   /* a PATCH PRESET key held: the parts and key mode stored in it */
+    k->onHold = [this, step] {                   // a held PATCH PRESET key stores the parts and the key mode
         if (seqMode)
             return;
         proc.storePreset(step - 8);
@@ -542,7 +546,6 @@ void Panel::patchMenu(juce::Rectangle<int> screen)
             sub.addItem(1 + b * 8 + k, juce::String(b + 1) + "-" + juce::String(k + 1), true, cur == b * 8 + k);
         m.addSubMenu("BANK " + juce::String(b + 1), sub, true, nullptr, cur / 8 == b);
     }
-    /* the user's: one submenu a folder */
     std::map<juce::String, juce::PopupMenu> folders;
     juce::PopupMenu loose;
     const auto root = proc.patchFolder();
@@ -590,7 +593,7 @@ void Panel::patchMenu(juce::Rectangle<int> screen)
 void Panel::setupMenu(juce::Rectangle<int> screen)
 {
     juce::PopupMenu m;
-    const auto choices = [this](int p) {                  /* a parameter's values as a submenu (ids p * 1000 + v) */
+    const auto choices = [this](int p) {
         juce::PopupMenu sub;
         const ParamDef &d = paramDef(p);
         const int cur = proc.value(p);
@@ -719,7 +722,6 @@ void Panel::knob(int patch, int fixed, float cx, float cy, float size, const juc
     k->setBounds(juce::Rectangle<float>(size, size).withCentre({cx, cy}).expanded(size * PAD / (1.0f - 2.0f * PAD)).toNearestInt());
     if (label.isNotEmpty())
         text(label, cx, cy - size * 0.5f - (marks.isEmpty() ? 16.0f : 34.0f), 14.0f, 130.0f);
-    /* the marks round it: a word or an icon at each position, a dot at the pointer's end */
     const int n = marks.size();
     for (int i = 0; i < n; i++) {
         const float a = knobAngle(n > 1 ? (float)i / (float)(n - 1) : 0.0f);
@@ -763,6 +765,11 @@ juce::Component *Panel::key(float cx, float cy, float w, float h, const juce::St
     return k;
 }
 
+void Panel::mapKey(juce::Component *k, int param)
+{
+    ((Key *)k)->onMenu = [this, param](juce::Component &c) { proc.midiCc.showMenu(proc.param(param)->paramID, c); };
+}
+
 void Panel::build()
 {
     const auto header = [this](float x0, float x1, int row, const juce::String &t) {
@@ -770,13 +777,12 @@ void Panel::build()
     };
     const float r1 = ROWS[0].knob, r2 = ROWS[1].knob, r3 = ROWS[2].knob;
 
-    /* the ribbons, on the left as on the JP-08 */
     add<Ribbon>(*this, true)->setBounds(92, 92, 96, 574);
     add<Ribbon>(*this, false)->setBounds(204, 92, 96, 574);
     text("C1", 140, 682, 13.0f);
     text("C2", 252, 682, 13.0f);
 
-    /* ------------------------------------------------------------------- row 1 --- */
+    // ------------------------------------------------------------------- row 1 ---
     header(330, 592, 0, "LFO");
     fader(LFO_RATE, 366, 0, "RATE");
     fader(LFO_DELAY, 430, 0, "DELAY TIME");
@@ -801,7 +807,7 @@ void Panel::build()
     text("ON", 1318, r1 - 44, 12.5f);
     text("OFF", 1318, r1 + 48, 12.5f);
     knob(OSC2_RANGE, -1, 1412, r1, 62, "", {});
-    for (int s : {-36, -24, -12, 0, 12, 24}) {                /* the footages where the knob gives them */
+    for (int s : {-36, -24, -12, 0, 12, 24}) {                // each footage label, where the knob first reaches it
         int v = 0;
         while (v < 255 && osc2Semitones(v) < s)
             v++;
@@ -823,7 +829,7 @@ void Panel::build()
     text("SOURCE MIX", 1769, ROWS[0].legend, 14.0f);
     knob(MIX, -1, 1769, r1, 56, "", {});
 
-    /* ------------------------------------------------------------------- row 2 --- */
+    // ------------------------------------------------------------------- row 2 ---
     header(330, 418, 1, "HPF");
     fader(HPF, 374, 1, "CUTOFF");
 
@@ -863,7 +869,7 @@ void Panel::build()
     text("KEY FOLLOW", 1766, ROWS[1].legend, 14.0f);
     slide(ENV_KEY_FOLLOW, -1, 1752, r2, 92, {"1+2", "ENV-2", "ENV-1", "OFF"});
 
-    /* ------------------------------------------------------------------- row 3 --- */
+    // ------------------------------------------------------------------- row 3 ---
     header(330, 486, 2, "PORTAMENTO");
     slide(PORTA_SW, -1, 366, r3, 54, {});
     text("ON", 366, r3 - 40, 12.5f);
@@ -880,8 +886,8 @@ void Panel::build()
     knob(-1, perfParam(ARP), 836, r3, 44, "", {"OFF", "UP", "DOWN", "U&D", "RND"});
     knob(-1, perfParam(ARP_RANGE), 944, r3, 44, "", {"1", "2", "3", "4"});
     knob(-1, perfParam(ARP_RATE), 1056, r3, 44, "", {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"});
-    key(1160, r3 + 6, 44, 34, "HOLD", [this] { proc.setValue(perfParam(HOLD), proc.value(perfParam(HOLD)) ? 0 : 1); },
-        [this] { return proc.value(perfParam(HOLD)) != 0; });
+    mapKey(key(1160, r3 + 6, 44, 34, "HOLD", [this] { proc.setValue(perfParam(HOLD), proc.value(perfParam(HOLD)) ? 0 : 1); },
+        [this] { return proc.value(perfParam(HOLD)) != 0; }), perfParam(HOLD));
 
     header(1214, 1360, 2, "CLOCK");
     knob(-1, perfParam(TEMPO), 1262, r3, 46, "TEMPO");
@@ -899,7 +905,7 @@ void Panel::build()
     knob(DELAY_TIME, -1, 1718, r3, 46, "TIME");
     knob(DELAY_FEEDBACK, -1, 1798, r3, 46, "FEEDBACK");
 
-    /* ------------------------------------------------------------------ the keys --- */
+    // ------------------------------------------------------------------ the keys ---
     rules.push_back({82, 700, 1840, 700});
     for (float x : {692.0f, 1056.0f, 1560.0f})
         rules.push_back({x, 700, x, 866});
@@ -930,12 +936,12 @@ void Panel::build()
         bank = (bank + 1) % banks;
         message("BANK " + juce::String(bank + 1));
     }, nullptr);
-    key(178, SMALL_Y, 44, 26, "WRITE", [this] { writeDialog(); }, nullptr);
-    key(238, SMALL_Y, 44, 26, "IMPORT", [this] { importPatches(); }, nullptr);
-    key(298, SMALL_Y, 44, 26, "MENU", [this] { setupMenu(lcd->getScreenBounds()); }, nullptr);
+    key(298, SMALL_Y, 44, 26, "WRITE", [this] { writeDialog(); }, nullptr);
+    key(388, SMALL_Y, 44, 26, "IMPORT", [this] { importPatches(); }, nullptr);
+    key(478, SMALL_Y, 44, 26, "MENU", [this] { setupMenu(lcd->getScreenBounds()); }, nullptr);
 
     lcd = add<Lcd>(*this);
-    lcd->setBounds(708, 720, 336, 76);
+    lcd->setBounds(700, 716, 352, 80);
     auto *prev = (Key *)key(826, SMALL_Y, 44, 26, "PREV", [this] { stepPatch(-1); }, nullptr);
     auto *next = (Key *)key(926, SMALL_Y, 44, 26, "NEXT", [this] { stepPatch(1); }, nullptr);
     prev->repeats = next->repeats = true;
@@ -967,7 +973,7 @@ void Panel::build()
         bank = proc.partProgram(proc.editPart.load()) / 8;
         message(proc.editPart.load() == UPPER ? "UPPER PART" : "LOWER PART");
     }, [this] { return proc.editPart.load() == LOWER; });
-    key(1664, KEY_Y, 48, 40, "DUAL", [this] {
+    mapKey(key(1664, KEY_Y, 48, 40, "DUAL", [this] {
         const int mode = (proc.value(perfParam(KEY_MODE)) + 1) % NKEYMODE;
         proc.setValue(perfParam(KEY_MODE), mode);
         if (mode == KM_WHOLE)
@@ -977,18 +983,18 @@ void Panel::build()
         if (mode == KM_SPLIT)
             said << juce::MidiMessage::getMidiNoteName(proc.value(perfParam(SPLIT_POINT)), true, true, 4);
         message(said);
-    }, [this] { return proc.value(perfParam(KEY_MODE)) != KM_WHOLE; });
+    }, [this] { return proc.value(perfParam(KEY_MODE)) != KM_WHOLE; }), perfParam(KEY_MODE));
     key(1724, KEY_Y, 48, 40, "SEQ", [this] {
         seqMode = !seqMode;
         message(seqMode ? "SEQ: KEYS ARE STEPS" : "SEQ OFF");
     }, [this] { return seqMode; });
-    key(1784, KEY_Y, 48, 40, "PLAY", [this] { proc.setValue(perfParam(SEQ_PLAY), proc.value(perfParam(SEQ_PLAY)) ? 0 : 1); },
-        [this] { return proc.value(perfParam(SEQ_PLAY)) != 0; });
+    mapKey(key(1784, KEY_Y, 48, 40, "PLAY", [this] { proc.setValue(perfParam(SEQ_PLAY), proc.value(perfParam(SEQ_PLAY)) ? 0 : 1); },
+        [this] { return proc.value(perfParam(SEQ_PLAY)) != 0; }), perfParam(SEQ_PLAY));
     text("VOLUME", 1700, SMALL_Y + 4.0f, 13.0f, 100.0f, col::legend, juce::Justification::centredRight);
     add<Volume>(*this)->setBounds(juce::Rectangle<float>(52.0f, 52.0f).withCentre({1788.0f, SMALL_Y - 2.0f}).expanded(52.0f * PAD / (1.0f - 2.0f * PAD)).toNearestInt());
 }
 
-/* ------------------------------------------------------------------------------- painting --- */
+// ------------------------------------------------------------------------------- painting ---
 void Panel::paintBackground(juce::Graphics &g, float sc)
 {
     const float ear = 58.0f;
@@ -1008,7 +1014,7 @@ void Panel::paintBackground(juce::Graphics &g, float sc)
     for (auto &d : dots)
         g.fillEllipse(d);
     for (auto &ic : icons) {
-        if (ic.shape >= 100) {                    /* ENV-1's polarity: the envelope's shape, up or upside down */
+        if (ic.shape >= 100) {                    // ENV-1 POLARITY icons: 100 upright, 101 inverted
             juce::Path p;
             const auto r = ic.r;
             const auto at = [&r, up = ic.shape == 100](float x, float y) {
@@ -1024,11 +1030,11 @@ void Panel::paintBackground(juce::Graphics &g, float sc)
         }
         drawWaveIcon(g, ic.r, ic.shape, 1.5f);
     }
-    /* VCO-2's LOW FREQ positions under their arc */
+    // An arc marks VCO-2's LOW FREQ positions.
     juce::Path arc;
     arc.addCentredArc(1618.0f, ROWS[0].knob, 58.0f, 58.0f, 0.0f, knobAngle(0.5f) + 0.12f, knobAngle(1.0f) + 0.2f, true);
     g.strokePath(arc, juce::PathStrokeType(1.2f));
-    juce::Path range;                             /* VCO-2's RANGE: a continuous knob, its arc as the JP-08's */
+    juce::Path range;                             // VCO-2 RANGE is continuous; the arc copies the JP-08's
     range.addCentredArc(1412.0f, ROWS[0].knob, 42.0f, 42.0f, 0.0f, knobAngle(0.0f), knobAngle(1.0f), true);
     g.strokePath(range, juce::PathStrokeType(1.2f));
     for (auto &t : texts)
@@ -1037,7 +1043,7 @@ void Panel::paintBackground(juce::Graphics &g, float sc)
 
 void Panel::paint(juce::Graphics &g)
 {
-    const float sc = g.getInternalContext().getPhysicalPixelScaleFactor();   /* (it includes the panel's transform) */
+    const float sc = g.getInternalContext().getPhysicalPixelScaleFactor();   // includes the panel's transform
     if (background.isNull() || std::abs(sc - backgroundScale) > 0.01f) {
         backgroundScale = sc;
         background = juce::Image(juce::Image::RGB, juce::jmax(1, (int)std::ceil(W * sc)), juce::jmax(1, (int)std::ceil(H * sc)), true);
@@ -1051,11 +1057,11 @@ void Panel::paint(juce::Graphics &g)
 void Panel::timerCallback()
 {
     const int part = proc.editPart.load(), cur = proc.partProgram(part);
-    if (cur != shownProgram) {                   /* (changed from outside: a program change, the host) */
+    if (cur != shownProgram) {                   // the program changed from outside: MIDI or the host
         shownProgram = cur;
         bank = cur / 8;
     }
-    /* step input: a note played while a step key is held is that step's note */
+    // Step input: a note played while a step key is held becomes its note.
     if (seqMode && heldStep >= 0 && proc.noteCount.load() != heldNotes) {
         heldNotes = proc.noteCount.load();
         const int index = proc.value(perfParam(SEQ_PATTERN));
@@ -1084,8 +1090,7 @@ Am08Editor::Am08Editor(Am08Processor &p) : AudioProcessorEditor(&p), proc(p), pa
     addAndMakeVisible(panel);
     panel.setBounds(0, 0, Am08Panel::W, Am08Panel::H);
     const double W = Am08Panel::W, H = Am08Panel::H;
-    /* the window: never larger than the screen it opens on; the first time 1440 wide (0.75), after that as it was left
-     * (FAKE5's) */
+    // The window fits the screen: 1440 wide (0.75) at first, then its last size (from FAKE5).
     auto area = juce::Rectangle<int>(0, 0, 1920, 1080);
     if (auto *d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
         area = d->userArea;

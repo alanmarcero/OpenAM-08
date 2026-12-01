@@ -1,4 +1,4 @@
-# AM-08's engine tests (engine_tests.cpp): the engine alone, without JUCE.
+# The engine tests (engine_tests.cpp), without JUCE.
 #   cmake -S tests -B build-tests -DCMAKE_BUILD_TYPE=Release && cmake --build build-tests && build-tests/engine_tests
 cmake_minimum_required(VERSION 3.22)
 project(Am08Tests LANGUAGES CXX)

@@ -10,7 +10,7 @@ using namespace am;
 
 namespace
 {
-/* a backup file's name as a patch's: "JP08_PATCH38" in folder "MyBackup" reads "MyBackup 5-6" */
+// "JP08_PATCH38" in folder "MyBackup" lists as "MyBackup 5-6".
 juce::String nameOf(const juce::File &f, const juce::File &root)
 {
     auto stem = f.getFileNameWithoutExtension();
@@ -22,7 +22,6 @@ juce::String nameOf(const juce::File &f, const juce::File &root)
     return folder.isEmpty() ? stem : folder + " " + stem;
 }
 
-/* the host's id and name of an engine parameter: a part's patch parameters as "u_..." / "l_..." */
 juce::String idOf(int p)
 {
     const ParamDef &d = paramDef(p);
@@ -38,8 +37,8 @@ juce::String nameOfParam(int p)
     return juce::String(p < NPATCH ? "Upper " : "Lower ") + d.name;
 }
 
-/* the JP-08's control changes (its MIDI implementation chart), the UPPER part's: the mappings a new instance starts
- * with (the JP-08 sends the LOWER part's on the next channel; here a right click maps those) */
+// The JP-08's CCs for UPPER (its MIDI implementation chart) are the default mappings.
+// The JP-08 sends LOWER's CCs on the next channel; a right click maps them here.
 const std::pair<int, int> JP08_CC[] = {
     {3, LFO_RATE},       {5, PORTA_TIME},   {9, LFO_DELAY},      {12, LFO_WAVE},      {13, OSC_LFO_MOD},
     {14, OSC_ENV_MOD},   {15, OSC_MOD_DST}, {16, PWM},           {17, PWM_SRC},       {18, OSC1_XMOD},
@@ -52,7 +51,6 @@ const std::pair<int, int> JP08_CC[] = {
     {86, ASSIGN},        {87, BEND_RANGE},  {91, DELAY_LEVEL},
 };
 
-/* a patch preset as the panel keeps it: the parts' patches by the names they are listed under ("" none) */
 juce::String slotName(int slot) { return slot >= 0 && slot < 64 ? juce::String(slot / 8 + 1) + "-" + juce::String(slot % 8 + 1) : juce::String(); }
 } // namespace
 
@@ -193,7 +191,7 @@ bool Am08Processor::edited(int part) const
     return false;
 }
 
-/* --------------------------------------------------------------------------- presets, patterns --- */
+// --------------------------------------------------------------------------- presets and patterns ---
 void Am08Processor::recallPreset(int i)
 {
     const PresetSlot &pr = presets[(size_t)juce::jlimit(0, NPRESET - 1, i)];
@@ -230,7 +228,7 @@ void Am08Processor::setPattern(int i, const Pattern &p)
     patternsChanged.fetch_add(1);
 }
 
-/* ------------------------------------------------------------------------------- the folder --- */
+// ------------------------------------------------------------------------------- the patch folder ---
 void Am08Processor::setPatchFolder(const juce::File &folder)
 {
     patches = folder;
@@ -243,7 +241,7 @@ void Am08Processor::loadUserPrograms()
     std::vector<juce::File> found;
     auto root = patchFolder();
     auto files = root.findChildFiles(juce::File::findFiles, true, "*.PRM;*.prm");
-    /* in natural order: a backup's JP08_PATCH2 before its JP08_PATCH10 */
+    // Natural order puts JP08_PATCH2 before JP08_PATCH10.
     std::sort(files.begin(), files.end(), [](const juce::File &a, const juce::File &b) {
         return a.getFullPathName().compareNatural(b.getFullPathName()) < 0;
     });
@@ -310,8 +308,8 @@ juce::String Am08Processor::importBackup(const juce::Array<juce::File> &files)
     int nPresets = 0, nPatterns = 0;
     PatchPreset imported[NPRESET];
     for (auto &pr : imported)
-        pr.keyMode = -1;                            /* (-1: not in the import) */
-    juce::String bank;                              /* (the backup's folder: its presets' patches are its own) */
+        pr.keyMode = -1;                            // -1: not in the import
+    juce::String bank;                              // the backup's folder name
     const auto take = [&](const juce::String &name, const juce::MemoryBlock &mb, const juce::File &dest) {
         const auto stem = name.upToLastOccurrenceOf(".", false, false).toUpperCase();
         const int n = stem.getTrailingIntValue();
@@ -354,7 +352,7 @@ juce::String Am08Processor::importBackup(const juce::Array<juce::File> &files)
         dest.createDirectory();
         for (int i = 0; i < zip.getNumEntries(); i++) {
             const auto *e = zip.getEntry(i);
-            /* only its name: where it was inside the zip does not count (nor can it point outside the folder) */
+            // Only the file name: a zip path cannot write outside the folder.
             const auto name = e->filename.replaceCharacter('\\', '/').fromLastOccurrenceOf("/", false, false);
             if (name.isEmpty())
                 continue;
@@ -372,11 +370,11 @@ juce::String Am08Processor::importBackup(const juce::Array<juce::File> &files)
             take(name, mb, dest);
         }
         if (dest.findChildFiles(juce::File::findFiles, false).isEmpty())
-            dest.deleteFile();                     /* (no patches in it: no empty bank) */
+            dest.deleteFile();
     }
     if (r.added > 0)
         rescanUser();
-    /* a backup's presets play its own patches (its folder's "MyBackup 5-6"), else the factory bank's slots */
+    // A backup's presets use its own patches ("MyBackup 5-6"), else the factory slots.
     for (int i = 0; i < NPRESET; i++) {
         const PatchPreset &pr = imported[i];
         if (pr.keyMode < 0)
@@ -407,14 +405,14 @@ void Am08Processor::prepareToPlay(double sampleRate, int)
     uiMidi.reset(sampleRate);
     engine.prepare(sampleRate);
     for (int part = 0; part < NPART; part++) {
-        const Program cur = currentProgram(part);   /* (it takes the lock itself: not inside it) */
+        const Program cur = currentProgram(part);   // takes progLock itself, so call it outside the lock
         {
             juce::SpinLock::ScopedLockType lock(progLock);
             pending[part] = cur;
         }
         pendingSet[part].store(true);
     }
-    for (int i = NPARTPATCH; i < NPARAM; i++)   /* (the performance controls: sent again below) */
+    for (int i = NPARTPATCH; i < NPARAM; i++)   // resend the performance parameters
         sent[i] = -1;
     patternsSent = patternsChanged.load() - 1;
     lastGain = -1.0f;
@@ -457,12 +455,12 @@ void Am08Processor::programChange(int pc)
     if (index < NFACTORY)
         p = FACTORY[index];
     if (index >= NFACTORY) {
-        juce::SpinLock::ScopedTryLockType lock(progLock);   /* (a user patch: only if the list is not being read in) */
+        juce::SpinLock::ScopedTryLockType lock(progLock);   // skip a user patch while the list reloads
         if (!lock.isLocked() || index - NFACTORY >= (int)userPrograms.size())
             return;
         p = userPrograms[(size_t)(index - NFACTORY)];
     }
-    engine.setPatch(part, p);                    /* the sound from this sample on */
+    engine.setPatch(part, p);                    // the sound changes at this sample
     for (int i = 0; i < NPATCH; i++)
         sent[partParam(part, i)] = p.p[i];
     pcPart.store(part);
@@ -481,7 +479,7 @@ void Am08Processor::timerCallback()
 
 void Am08Processor::sendParams()
 {
-    /* (a program change the host has not caught up with: its part's values are left to the engine) */
+    // Skip that part's values until the host catches up with the program change.
     const bool pcWaiting = pcSeq.load() != pcDone.load();
     const int waitingPart = pcPart.load();
     for (int i = 0; i < NPARAM; i++) {
@@ -501,7 +499,6 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
     const int n = buffer.getNumSamples();
     float *L = buffer.getWritePointer(0), *R = buffer.getWritePointer(buffer.getNumChannels() > 1 ? 1 : 0);
 
-    /* a whole patch (a program, a project), the patterns */
     for (int part = 0; part < NPART; part++) {
         if (!pendingSet[part].exchange(false))
             continue;
@@ -559,7 +556,7 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
         const auto m = meta.getMessage();
         handleMidi(m);
         if (m.isController() && midiCc.applyCc(m.getControllerNumber(), m.getControllerValue()))
-            sendParams();                        /* (a mapped controller: the sound from this sample on) */
+            sendParams();                        // a mapped CC changes the sound at this sample
     }
     if (n > done)
         engine.render(L + done, R + done, n - done);
@@ -651,7 +648,7 @@ void Am08Processor::setStateInformation(const void *data, int sizeInBytes)
     for (int part = 0; part < NPART; part++) {
         if (!hasPatch[part])
             continue;
-        for (int i = 0; i < NPATCH; i++)         /* (the values came with the state; the names with the patch) */
+        for (int i = 0; i < NPATCH; i++)         // the state holds the values; the patch holds the names
             parts[part].p[i] = (int16_t)value(partParam(part, i));
         applyProgram(part, parts[part], false);
     }

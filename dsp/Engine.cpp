@@ -62,9 +62,9 @@ const float *blepTables()
 
 namespace
 {
-/* The JP-08's curves, from its firmware's tables (enorrmann/roland-plugout-reveng, MIT, bq_jp08_tables.h), every
- * eighth value 0..248 and 255. Times are time constants in seconds; ATTACK stops growing at 1.31 s (from about 192,
- * the JP-08's attack floor). The attack runs to 1.05 and ends at 0.8925; decay and release are one-poles. */
+// The JP-08's curves, from its firmware's tables (enorrmann/roland-plugout-reveng, MIT, bq_jp08_tables.h).
+// Times are time constants in seconds.
+// ATTACK stops growing at 1.31 s from about 192, the JP-08's attack floor.
 const float T_ATTACK[33] = {0.00064932f, 0.0011516f, 0.0019551f, 0.0031996f, 0.0050739f, 0.0078269f, 0.011781f,
                           0.017348f, 0.025042f, 0.035497f, 0.049481f, 0.067905f, 0.091833f, 0.12248f, 0.16119f,
                           0.20941f, 0.26866f, 0.3404f, 0.42598f, 0.52653f, 0.64275f, 0.77487f, 0.92246f, 1.0844f,
@@ -93,21 +93,19 @@ const float T_LFO_HZ[33] = {0.043739f, 0.043743f, 0.043834f, 0.044365f, 0.046127
                           0.10379f, 0.14761f, 0.21333f, 0.30797f, 0.43983f, 0.61855f, 0.85519f, 1.1623f, 1.5541f,
                           2.0462f, 2.6563f, 3.4035f, 4.3091f, 5.396f, 6.6894f, 8.2162f, 10.006f, 12.089f, 14.501f,
                           17.276f, 20.453f, 24.072f, 28.178f, 32.814f, 37.345f};
-/* FLT ENV MOD in octaves of cutoff for a full envelope (the envelope's square, as the JP-08 uses it) */
+// ENV MOD in octaves of cutoff at a full envelope.
 const float T_ENV_OCT[33] = {0.0f, 0.16637f, 0.3357f, 0.50797f, 0.68319f, 0.86136f, 1.0425f, 1.2265f, 1.4136f, 1.6035f,
                            1.7964f, 1.9923f, 2.1911f, 2.3929f, 2.5976f, 2.8053f, 3.0159f, 3.2294f, 3.4459f, 3.6654f,
                            3.8878f, 4.1131f, 4.3415f, 4.5727f, 4.8069f, 5.0441f, 5.2842f, 5.5272f, 5.7732f, 6.0222f,
                            6.274f, 6.5289f, 6.5491f};
-/* the rest as polynomials in v / 255 (lowest power first): the cutoff knob's S-curve (0..1), the mixer's law, LFO and
- * ENV-1 into the pitch (octaves), the LFO into the cutoff (octaves) */
+// Polynomials in v / 255, lowest power first. CUTOFF_POLY gives 0..1; the pitch and LFO_FILTER curves give octaves.
 const float CUTOFF_POLY[6] = {7.77359e-08f, 0.224686f, 2.24473f, -1.35083f, -0.118542f, -3.79091e-05f};
 const float MIX_POLY[6] = {0.000771018f, 1.76463f, -0.549049f, -0.715777f, 0.911949f, -0.408548f};
 const float LFO_PITCH_POLY[6] = {-7.13467e-05f, 0.258873f, 0.265047f, 0.338105f, -0.0615137f, 0.199475f};
 const float ENV_PITCH_POLY[6] = {-0.00137948f, 2.89013f, 0.410015f, 0.274752f, -0.272766f, 0.0994411f};
 const float LFO_FILTER_POLY[6] = {0.00489649f, 0.976069f, 2.57881f, -4.44708f, 5.62441f, -2.5011f};
-const float AMP_LFO_DEPTH[NAMPLFO] = {0.0f, 0.11f, 0.21f, 0.79f};   /* the four steps of VCA LFO MOD */
+const float AMP_LFO_DEPTH[NAMPLFO] = {0.0f, 0.11f, 0.21f, 0.79f};
 
-/* a knot table at a 0..255 value: logarithmic between the knots (times, frequencies) or straight */
 float knots(const float *k, int v, bool logScale)
 {
     v = std::clamp(v, 0, 255);
@@ -123,8 +121,8 @@ float poly(const float *c, int v)
     return ((((c[5] * x + c[4]) * x + c[3]) * x + c[2]) * x + c[1]) * x + c[0];
 }
 
-/* the cutoff in Hz from the JP-08's octave units u (its own law, the 44.1 kHz filter's warp included), as a table of
- * log2(Hz) from u = -3 in sixteenths; above 11 the JP-08 all but stops */
+// log2(Hz) of the JP-08's cutoff over octave units -3..11, in 1/16 steps.
+// The law includes the warp of the JP-08's 44.1 kHz filter.
 constexpr int CUT_N = 16 * 15 + 2;
 const float *cutoffTable()
 {
@@ -140,9 +138,9 @@ const float *cutoffTable()
     return t.data();
 }
 
-enum { K_LINE = 1000, K_STACK = 2000 };      /* the arpeggio's or sequencer's key; SOLO and UNISON's voices */
+enum { K_LINE = 1000, K_STACK = 2000 };      // the arpeggiator or sequencer key; the SOLO and UNISON key
 constexpr float VOICE_GAIN = 0.5f, DRIVE = 0.5f, RES_MAX = 4.45f;
-const float UNISON_SPREAD = 8.0f;            /* cents across the stack (an estimate) */
+const float UNISON_SPREAD = 8.0f;            // cents across the stack, an estimate
 const float ARP_STEPS_PER_BEAT[NARPRATE] = {1, 2, 3, 4, 6, 8};
 const float SEQ_STEPS_PER_BEAT[NSEQSCALE] = {8, 4, 3, 6};
 
@@ -159,7 +157,7 @@ Engine::Engine()
     uint32_t s = 0x51F15EEDu;
     for (int i = 0; i < MAXV; i++) {
         V[i].seed = 0x1234567u + 7919u * (uint32_t)i;
-        V[i].own = rndF(s) * 1.0f;                  /* each voice a hair sharp or flat, for good */
+        V[i].own = rndF(s) * 1.0f;                  // each voice's fixed detune, -1..1 cent
         V[i].o1.ph = 0.5f + 0.5f * rndF(s);
         V[i].o2.ph = 0.5f + 0.5f * rndF(s);
     }
@@ -204,7 +202,7 @@ void Engine::setParam(int p, int v)
     P[p] = (int16_t)clampf((float)v, (float)paramDef(p).lo, (float)paramDef(p).hi);
     if (P[p] == old)
         return;
-    /* what changes the part, the voices or the arpeggio a key goes to: the keys held start again (none sticks) */
+    // These parameters change where keys go: release every key so none sticks.
     const int q = p - NPARTPATCH;
     if (p == partParam(UPPER, ASSIGN) || p == partParam(LOWER, ASSIGN) || q == KEY_MODE || q == SPLIT_POINT ||
         q == VOICES || q == ARP || q == SEQ_PLAY)
@@ -287,13 +285,13 @@ void Engine::keyDown(int note, int vel)
     keyVel[note] = (uint8_t)vel;
     holdKeys[note] = false;
     if (arpOwns(note)) {
-        if (arpLatched && !arpHeld) {            /* HOLD's notes, then a new chord: it takes over */
+        if (arpLatched && !arpHeld) {            // a new chord replaces the notes that HOLD keeps
             arpLatched = arpRunning = false;
             arpN = 0;
         }
         arpRebuild();
         arpVel = vel;
-        if (!arpRunning && arpN > 0) {           /* the arpeggio from now */
+        if (!arpRunning && arpN > 0) {
             arpRunning = true;
             arpI = -1;
             if (!(P[perfParam(HOST_SYNC)] && hostPlaying))
@@ -319,7 +317,7 @@ void Engine::keyUp(int note)
     const bool held = P[perfParam(HOLD)] || susOn;
     if (arpOwns(note)) {
         if (held) {
-            arpLatched = true;                   /* HOLD: the notes go on without the keys */
+            arpLatched = true;                   // HOLD: the notes continue after key-up
             return;
         }
         arpRebuild();
@@ -342,7 +340,7 @@ void Engine::partOn(int part, int key, int note, int vel)
 {
     PartState &ps = parts[part];
     if (ps.nHeld == 0)
-        ps.lfoFade = 0.0f;                       /* a new phrase: the LFO's DELAY TIME starts again */
+        ps.lfoFade = 0.0f;                       // the first key restarts the DELAY TIME fade
     Held *end = std::remove_if(ps.held, ps.held + ps.nHeld, [key](const Held &h) { return h.key == key; });
     ps.nHeld = (int)(end - ps.held);
     const bool legato = ps.nHeld > 0;
@@ -367,7 +365,7 @@ void Engine::partOff(int part, int key)
     if (assign == AS_SOLO || assign == AS_UNISON) {
         if (!wasLast)
             return;
-        /* last-note priority: the key still held before it plays again */
+        // Last-note priority: the previous held key plays again.
         if (ps.nHeld > 0) {
             monoTo(part, ps.held[ps.nHeld - 1].note, ps.lastVel, true);
             return;
@@ -379,7 +377,7 @@ void Engine::partOff(int part, int key)
         if (v.part != part)
             continue;
         if (v.pendKey == key)
-            v.pendNote = v.pendKey = -1;         /* (let go before it began) */
+            v.pendNote = v.pendKey = -1;         // released before its note started
         if (v.key == key && v.gate)
             release(v);
     }
@@ -414,7 +412,7 @@ void Engine::polyOn(int part, int key, int note, int vel)
     Voice &v = V[i];
     const bool glide = P[partParam(part, PORTA_SW)] != 0;
     if (v.st2 != ES_IDLE && v.level > 0.001f && !(v.key == key && v.note == note)) {
-        v.pendNote = note;                       /* taken while it sounds: out in 4.5 ms, then this note */
+        v.pendNote = note;                       // steal: fade out in 4.5 ms, then play this note
         v.pendKey = key;
         v.pendVel = vel;
         v.pendGlide = glide;
@@ -436,7 +434,7 @@ int Engine::freeVoice(int part, int note)
         return -1;
     const auto idle = [](const Voice &v) { return !v.gate && v.pendNote < 0; };
     const bool rotate = P[partParam(part, ASSIGN)] == AS_POLY1;
-    /* POLY1: the voices in turn, the next one not held (a release still ringing is taken: it fades out) */
+    // POLY1: the next voice in turn that no key holds.
     for (int j = 0; rotate && j < count; j++) {
         const int i = first + (parts[part].rotate + j) % count;
         if (idle(V[i])) {
@@ -444,7 +442,7 @@ int Engine::freeVoice(int part, int note)
             return i;
         }
     }
-    /* POLY2: the voice that last played this key, else the one silent longest, else the oldest let go */
+    // POLY2: the voice that last played this note, else the longest silent, else the oldest released.
     int best = -1;
     uint32_t bestAge = 0xFFFFFFFFu;
     for (int i = first; !rotate && i < first + count; i++) {
@@ -461,7 +459,6 @@ int Engine::freeVoice(int part, int note)
     }
     if (best >= 0)
         return best;
-    /* all held: the oldest */
     int oldest = first;
     for (int i = first; i < first + count; i++)
         if (V[i].age < V[oldest].age)
@@ -471,7 +468,6 @@ int Engine::freeVoice(int part, int note)
 
 void Engine::startVoice(Voice &v, int part, int key, int note, int vel, float det, bool cont, bool glide)
 {
-    /* portamento: a legato note slides on from where the voice is, any other from the part's last note */
     const float from = cont ? v.pitch : parts[part].lastPitch;
     v.part = part;
     v.key = key;
@@ -487,15 +483,15 @@ void Engine::startVoice(Voice &v, int part, int key, int note, int vel, float de
     if (glide)
         v.glide = coefOf(knots(T_PORTA, P[partParam(part, PORTA_TIME)], true), sr / (float)CH);
     v.used = true;
-    if (cont)                                    /* legato: on it goes */
+    if (cont)                                    // legato: keep the envelopes running
         return;
     v.age = ++ageN;
     if (v.st2 == ES_IDLE) {
         v.env1 = v.env2 = 0.0f;
         v.hpLow = 0.0f;
-        v.smInit = false;                        /* (a new sound: its values from the start, not glided) */
+        v.smInit = false;                        // a silent voice skips the ramp
     }
-    v.st1 = v.st2 = ES_ATT;                      /* (from where it is: an analogue envelope's attack) */
+    v.st1 = v.st2 = ES_ATT;                      // attack from the current level, like an analog envelope
 }
 
 void Engine::release(Voice &v)
@@ -512,7 +508,7 @@ void Engine::sustain(bool on)
     susOn = on;
     if (on || P[perfParam(HOLD)])
         return;
-    /* the pedal and HOLD both up: what the keys no longer hold stops */
+    // Release the notes that no key holds.
     if (arpLatched) {
         arpLatched = false;
         arpRebuild();
@@ -573,10 +569,10 @@ void Engine::host(bool playing, double ppq, double bpm)
         pos = ppq;
 }
 
-/* ------------------------------------------------------- the arpeggio, the sequencer --- */
+// ------------------------------------------------------- the arpeggiator and the sequencer ---
 void Engine::lineOn(int note, int vel)
 {
-    /* the parts the note's key would play; in SPLIT the arpeggio plays the lower keys on LOWER */
+    // In SPLIT, arpeggiator notes play on LOWER, even above the split point.
     int ps[2];
     int n = partsOf(note, ps);
     if (!P[perfParam(SEQ_PLAY)] && P[perfParam(KEY_MODE)] == KM_SPLIT) {
@@ -617,7 +613,7 @@ void Engine::arpStep()
     switch (P[perfParam(ARP)]) {
     case ARP_DOWN: arpI = arpI <= 0 || arpI >= total ? total - 1 : arpI - 1; break;
     case ARP_RANDOM: arpI = (int)(rndU(rnd) % (uint32_t)total); break;
-    case ARP_UD:                                 /* C E G E C E G: the ends once */
+    case ARP_UD:                                 // C E G E C E G: each end plays once
         if (total == 1 || arpI < 0 || arpI >= total) {
             arpI = 0;
             arpDir = 1;
@@ -647,7 +643,7 @@ void Engine::seqRebuild()
     const int last = std::min(std::max(pt.lastStep, 0), SEQ_STEPS - 1);
     const int order = P[perfParam(SEQ_ORDER)];
     int list[SEQ_STEPS * 2], n = 0;
-    const auto addEvery = [&](int from) {        /* every other step from one (0: the odd numbers, 1-based) */
+    const auto addEvery = [&](int from) {        // every other step; from = 0 gives steps 1, 3, 5, ...
         for (int s = from; s <= last; s += 2)
             list[n++] = s;
     };
@@ -673,7 +669,7 @@ void Engine::seqRebuild()
         for (int s = 0; s <= last; s++)
             list[n++] = s;
     }
-    /* SKIP: the steps that are off are left out (REST plays them as rests) */
+    // SKIP leaves out the off steps. REST plays them as rests.
     const bool skip = P[perfParam(SEQ_OFF_STEP)] != 0;
     seqLen = 0;
     for (int i = 0; i < n; i++)
@@ -688,9 +684,9 @@ void Engine::seqTick(double x)
     if (seqLen == 0)
         return;
     const Pattern &pt = pats[P[perfParam(SEQ_PATTERN)]];
-    const double swing = (double)P[perfParam(SEQ_SHUFFLE)] * (1.0 / 12.0);   /* the off-beat steps late (or early) */
+    const double swing = (double)P[perfParam(SEQ_SHUFFLE)] * (1.0 / 12.0);   // delays or advances the off-beat steps
     if (seqNextAt < x - 64.0 || seqNextAt > x + 64.0) {
-        seqNextAt = std::floor(x);                /* (started, or the host jumped: from here) */
+        seqNextAt = std::floor(x);                // a start or a host jump: restart from here
         seqAt = -1;
     }
     if (seqGateOff >= 0.0 && x >= seqGateOff && !seqTied) {
@@ -699,7 +695,7 @@ void Engine::seqTick(double x)
     }
     while (x >= seqNextAt) {
         const double start = seqNextAt;
-        const long count = (long)std::floor(start - swing + 0.5) + 1;   /* the next step's number */
+        const long count = (long)std::floor(start - swing + 0.5) + 1;   // the next step's number
         seqNextAt = (double)count + (count % 2 != 0 ? swing : 0.0);
         seqAt = seqAt + 1 >= seqLen ? 0 : seqAt + 1;
         int at = seqAt;
@@ -739,14 +735,14 @@ void Engine::clockChunk()
     const double x = pos * ARP_STEPS_PER_BEAT[P[perfParam(ARP_RATE)]];
     const long s = (long)std::floor(x);
     if (s < arpStepIdx - 1 || s > arpStepIdx + 64)
-        arpStepIdx = s - 1;                       /* (the host jumped: from here) */
+        arpStepIdx = s - 1;                       // the host jumped: restart from here
     if (s != arpStepIdx) {
         arpStepIdx = s;
         arpStep();
         return;
     }
     if (x - (double)s >= 0.5)
-        lineOff();                                /* each note half a step long, the next strikes anew */
+        lineOff();                                // each note lasts half a step, so the next note retriggers
 }
 
 void Engine::lfoChunk(int part)
@@ -769,7 +765,7 @@ void Engine::lfoChunk(int part)
     case LW_NOISE: y = rndF(rnd); break;
     default: y = sinTurn(ph);
     }
-    /* DELAY TIME: the JP-08's fade, nothing for a while, then in steeply */
+    // DELAY TIME: the JP-08's fade-in, flat at zero, then steep.
     ps.lfoFade = 1.0f - (1.0f - ps.lfoFade) * std::exp(-dt / knots(T_LFO_DELAY, Q[LFO_DELAY], true));
     const float in = maxf(5.0f * ps.lfoFade - 4.0f, 0.0f);
     ps.lfoOut = y * in * in * in * in;
@@ -782,7 +778,6 @@ void Engine::voiceChunk(Voice &v, float *out)
     const PartState &ps = parts[v.part];
     const float dt = (float)CH / sr;
 
-    /* portamento, and the slow wander of the voice */
     v.pitch = v.glide > 0.0f ? v.pitch + (v.target - v.pitch) * v.glide : v.target;
     if (--v.driftN <= 0) {
         v.driftTo = rndF(v.seed) * 1.2f;
@@ -790,8 +785,7 @@ void Engine::voiceChunk(Voice &v, float *out)
     }
     v.drift += (v.driftTo - v.drift) * (1.0f - std::exp(-dt / 0.4f));
 
-    /* the pitches: the key, the octave and transpose, the bender, the C2 ribbon's vibrato, the LFO where FREQ MOD
-     * sends it; ENV-1's share is added per sample below */
+    // modS: the C2 ribbon's vibrato.
     const float lfo = ps.lfoOut;
     const int dst = Q[OSC_MOD_DST];
     const bool to1 = dst != MD_VCO2, to2 = dst != MD_VCO1;
@@ -804,18 +798,18 @@ void Engine::voiceChunk(Voice &v, float *out)
     const float tune2 = (float)(Q[OSC2_TUNE] - 128) * (0.6f / 127.5f);
     const float hz1 = tuneHz * fexp2((base + 12.0f * (float)(Q[OSC1_RANGE] - 3) + (to1 ? lfoSemis : 0.0f) - 69.0f) / 12.0f);
     const bool low = Q[OSC2_WAVE] >= W2_LO_SINE;
-    /* LOW FREQ: VCO-2 an LFO, 0.3 Hz at its lowest RANGE up to 9.6 Hz at its highest, the keys not followed (an
-     * estimate: the JP-08's low range is not measured) */
+    // LOW FREQ: VCO-2 runs at 0.3 to 9.6 Hz over RANGE, without key follow.
+    // An estimate; the JP-08's low range is not measured.
     const float semis2 = (float)osc2Semitones(Q[OSC2_RANGE]) + tune2 + (to2 ? lfoSemis : 0.0f);
     const float hz2 = (low ? 0.3f : tuneHz) * fexp2((low ? semis2 + 36.0f : base + semis2 - 69.0f) / 12.0f);
-    int os = P[perfParam(QUALITY)] ? 4 : 2;      /* the rate the VCOs and VCF run at: HIGH 4x, ECO 2x */
+    int os = P[perfParam(QUALITY)] ? 4 : 2;      // oversampling for the VCOs and VCF: HIGH 4x, ECO 2x
     if (sr > 80000.0f)
         os /= 2;
     if (sr > 160000.0f)
         os = 1;
     const float fos = sr * (float)os;
 
-    /* the VCF: CUTOFF in the JP-08's octave units, KEY FOLLOW from middle C, the LFO; the envelope per sample */
+    // The VCF cutoff, in the JP-08's octave units.
     const float res = (float)Q[RESO] * (1.0f / 255.0f);
     const float uBase = 10.625f * poly(CUTOFF_POLY, Q[CUTOFF]) + 0.1666f + minf((1.0f - res) * 0.5f, 0.075f) +
                         1.2f * (float)Q[KEY_FOLLOW] * (1.0f / 255.0f) * (key - 60.0f) / 12.0f +
@@ -823,7 +817,7 @@ void Engine::voiceChunk(Voice &v, float *out)
     const bool fromEnv1 = Q[ENV_MOD_SRC] == ES_ENV1;
     const float envOct = knots(T_ENV_OCT, Q[ENV_MOD], false) * (fromEnv1 && Q[ENV1_POL] == POL_INVERT ? -1.0f : 1.0f);
 
-    /* the per-chunk values glide across the chunk (no zipper) */
+    // Per-chunk targets, ramped across the chunk to avoid zipper noise.
     float tgt[NSM];
     tgt[SM_INC1] = minf(hz1 / fos, 0.45f);
     tgt[SM_INC2] = minf(hz2 / fos, 0.45f);
@@ -837,20 +831,20 @@ void Engine::voiceChunk(Voice &v, float *out)
     const float trem = AMP_LFO_DEPTH[Q[AMP_LFO_MOD]];
     tgt[SM_LEVEL] = (float)Q[AMP_LEVEL] * (1.0f / 255.0f) * (1.0f - trem * 0.5f * (1.0f - ps.lfoOut)) * v.vel;
 
-    /* the envelopes' speeds (KEY FOLLOW: shorter up the keys, longer down; an estimate of the JP-08's amount) */
+    // KEY FOLLOW shortens the envelopes up the keyboard. The amount is an estimate.
     const int kf = Q[ENV_KEY_FOLLOW];
     const float follow = fexp2(-(key - 60.0f) / 24.0f);
     const float f1 = kf == KF_ENV1 || kf == KF_BOTH ? follow : 1.0f, f2 = kf == KF_ENV2 || kf == KF_BOTH ? follow : 1.0f;
     const float kA1 = coefOf(knots(T_ATTACK, Q[ENV1_A], true) * f1, sr), kA2 = coefOf(knots(T_ATTACK, Q[ENV2_A], true) * f2, sr);
     const float kD1 = coefOf(knots(T_DECAY, Q[ENV1_D], true) * f1, sr), kD2 = coefOf(knots(T_DECAY, Q[ENV2_D], true) * f2, sr);
     const float kR1 = coefOf(knots(T_RELEASE, Q[ENV1_R], true) * f1, sr), kR2 = coefOf(knots(T_RELEASE, Q[ENV2_R], true) * f2, sr);
-    /* the JP-08's ENV SUSTAIN: a square below 25, straight above; the decay aims at 0.87 of it */
+    // The JP-08's SUSTAIN curve: square below 25, linear above. The decay aims at 0.87 of it.
     const int s1 = Q[ENV1_S], s2 = Q[ENV2_S];
     const float S1 = 0.87f * (s1 < 25 ? 0.00016f * (float)(s1 * s1) : (float)s1 / 255.0f);
     const float S2 = 0.87f * (s2 < 25 ? 0.00016f * (float)(s2 * s2) : (float)s2 / 255.0f);
     const float steal = 1.0f / (0.0045f * sr);
 
-    /* the waves: VCO-1's noise keeps its phase running (for SYNC); the square is the pulse at the JP-08's 48.5 % */
+    // Noise keeps VCO-1's phase running, for SYNC. The square is a 48.5 % pulse, as on the JP-08.
     const int w1 = Q[OSC1_WAVE], w2 = Q[OSC2_WAVE] % 3;
     const bool noise1 = w1 == W1_NOISE, sync = Q[OSC2_SYNC] != 0;
     const float xmod = 3.035f * (float)Q[OSC1_XMOD] * (1.0f / 255.0f);
@@ -861,7 +855,7 @@ void Engine::voiceChunk(Voice &v, float *out)
     wv1.set(SHAPE1[w1], 0.485f);
     wv2.set(SHAPE2[w2], 0.485f);
     const bool m12 = Q[SLOPE] == SL_12;
-    const float comp = 1.0f + res;               /* (the resonance's loss of level, partly made up, as the JP-08's) */
+    const float comp = 1.0f + res;               // makes up part of the resonance's level loss, as the JP-08 does
     const float *cut = cutoffTable();
 
     if (!v.smInit) {
@@ -879,7 +873,7 @@ void Engine::voiceChunk(Voice &v, float *out)
     for (int s = 0; s < CH; s++) {
         for (int i = 0; i < NSM; i++)
             cur[i] += stp[i];
-        /* the envelopes (the JP-08's: the attack aims past the top and stops at 0.8925) */
+        // The JP-08's envelopes: the attack aims at 1.05 and stops at 0.8925.
         switch (v.st1) {
         case ES_ATT:
             v.env1 = 1.05f - (1.05f - v.env1) * (1.0f - kA1);
@@ -900,12 +894,12 @@ void Engine::voiceChunk(Voice &v, float *out)
         case ES_REL:
             v.env2 = maxf(v.env2 + (0.0193f - v.env2) * kR2, 0.0f);
             if (v.env2 < 0.15f)
-                v.st1 = v.st2 = ES_IDLE;          /* (the VCA has closed) */
+                v.st1 = v.st2 = ES_IDLE;          // the VCA is closed
             break;
         default: break;
         }
-        const float e1 = v.env1 * v.env1, e2 = v.env2 * v.env2;   /* (the JP-08 uses each envelope's square) */
-        /* the JP-08's VCA curve on ENV-2's square, 1 at the attack's peak; it closes below about 0.16 */
+        const float e1 = v.env1 * v.env1, e2 = v.env2 * v.env2;   // the JP-08 uses each envelope's square
+        // The JP-08's VCA curve on ENV-2's square: 1 at the attack peak, closed below about 0.16.
         float vca = maxf(0.444274f * e2 * e2 * e2 + 0.186188f * e2 - 0.005f, 0.0f) * (1.0f / 0.36787f) * cur[SM_LEVEL];
         if (v.fade < 1.0f) {                     /* taken: out on a smooth curve, then the note it was taken for */
             v.fade -= steal;
@@ -924,7 +918,6 @@ void Engine::voiceChunk(Voice &v, float *out)
             vca *= f * f * (3.0f - 2.0f * f);
         }
 
-        /* this sample's pitch envelope, pulse width and cutoff */
         const float penv = envSemis * e1 * (1.0f / 12.0f);
         float inc1 = cur[SM_INC1], inc2 = cur[SM_INC2];
         if (Q[OSC_ENV_MOD] > 0) {
@@ -937,7 +930,8 @@ void Engine::voiceChunk(Voice &v, float *out)
             wv1.set(SH_PULSE, pw);
         if (pulse2)
             wv2.set(SH_PULSE, pw);
-        /* the cutoff from the table (above 11 octave units the JP-08 all but stops), its prewarp (tan, w < ~1.2) */
+        // Above 11 octave units the JP-08's cutoff almost stops.
+        // G is a tan() prewarp series, accurate for w below about 1.2.
         float uc = cur[SM_U] + envOct * (fromEnv1 ? e1 : e2);
         if (uc > 11.0f)
             uc = 11.0f + 0.001f * (uc - 11.0f);
@@ -949,7 +943,7 @@ void Engine::voiceChunk(Voice &v, float *out)
         const float k = cur[SM_K], hp = cur[SM_HPF];
         float yos[4];
         for (int q = 0; q < os; q++) {
-            /* VCO-1 (VCO-2's last value bends its frequency: CROSS MOD), then VCO-2 (reset by VCO-1: SYNC) */
+            // CROSS MOD: VCO-2's last value modulates VCO-1's frequency. SYNC: VCO-1 resets VCO-2.
             int wr1, wr2;
             float wd1 = 0.0f, wd2 = 0.0f;
             float i1 = minf(inc1, 0.45f);
@@ -960,11 +954,10 @@ void Engine::voiceChunk(Voice &v, float *out)
             v.o2now = wv2.at(v.o2.ph);
             if (noise1)
                 o1 = rndF(v.seed);
-            /* the mixer, the HPF (its low part taken away), the VCF's four stages */
             const float mix = cur[SM_G1] * o1 + cur[SM_G2] * o2;
             v.hpLow += hp * (mix - v.hpLow);
-            float u = (mix - v.hpLow) * DRIVE + 2e-5f * rndF(v.seed) - k * v.y4;   /* (a hiss's worth: what the
-                                                                                      * resonance rings from) */
+            // A small noise lets the resonance self-oscillate from silence.
+            float u = (mix - v.hpLow) * DRIVE + 2e-5f * rndF(v.seed) - k * v.y4;
             u = clampf(u, -1.5f, 1.5f);
             u -= 0.148148f * u * u * u;
             float y2 = 0.0f;
@@ -988,7 +981,7 @@ void Engine::voiceChunk(Voice &v, float *out)
         out[s] += o;
     }
     v.level = lvl;
-    /* finished: the VCA closed, its key let go */
+    // Free the voice after its release ends.
     if (!v.gate && v.pendNote < 0 && v.st2 == ES_IDLE) {
         v.env1 = v.env2 = 0.0f;
         v.key = -1;
@@ -1005,7 +998,7 @@ void Engine::voiceChunk(Voice &v, float *out)
 void Engine::chunk()
 {
     const float dt = (float)CH / sr, kc = 1.0f - std::exp(-dt / 0.005f);
-    bendS = flushDn(bendS + (bendV - bendS) * kc);   /* (the ribbons and wheels glide: 5 ms) */
+    bendS = flushDn(bendS + (bendV - bendS) * kc);
     modS = flushDn(modS + (modV - modS) * kc);
     clockChunk();
     for (int p = 0; p < NPART; p++) {
@@ -1019,8 +1012,7 @@ void Engine::chunk()
         }
         voiceChunk(v, partOut[v.part]);
     }
-    /* the effects: the chorus on the voices, the delay fed by each part's DELAY LEVEL (its TIME and FEEDBACK the
-     * part's that sends the most) */
+    // The part with the higher DELAY LEVEL sets TIME and FEEDBACK.
     const int dl0 = P[partParam(UPPER, DELAY_LEVEL)], dl1 = P[partParam(LOWER, DELAY_LEVEL)];
     const int lead = dl1 > dl0 ? LOWER : UPPER;
     for (int i = 0; i < CH; i++) {
@@ -1030,7 +1022,7 @@ void Engine::chunk()
     chorus.process(dry, outL, outR, CH, P[perfParam(CHORUS)], (float)P[perfParam(CE1_INTENSITY)] / 127.0f);
     if (dl0 + dl1 > 0)
         delay.process(send, outL, outR, CH, 15, P[partParam(lead, DELAY_TIME)], P[partParam(lead, DELAY_FEEDBACK)]);
-    /* the DC let go (8 Hz), the output stage's top rounded */
+    // An 8 Hz DC blocker, then a soft clip on the output.
     for (int i = 0; i < CH; i++) {
         const float xl = outL[i], xr = outR[i];
         dcL = xl - dcxL + dcK * dcL;

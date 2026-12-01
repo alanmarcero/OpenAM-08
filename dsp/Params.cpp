@@ -37,7 +37,7 @@ static const char *const VOICE_COUNTS[NVOICES] = {"4 VOICES", "8 VOICES", "12 VO
 #define N(id, name, prm, def) {id, name, prm, 0, 255, def, K_NUM, nullptr}
 #define C(id, name, prm, n, def, list) {id, name, prm, 0, (n) - 1, def, K_CHOICE, list}
 
-/* the defaults are the JP-08's own (its firmware's table): what a file without the record gets */
+// The JP-08 firmware's defaults. A file without the record gets the default.
 const ParamDef PATCH_PARAMS[NPATCH] = {
     N("lfo_rate", "LFO Rate", "LFO RATE", 0),
     N("lfo_delay", "LFO Delay Time", "LFO DELAY TIME", 0),
@@ -114,8 +114,8 @@ const ParamDef &paramDef(int p)
     return PERF_PARAMS[p - NPARTPATCH];
 }
 
-/* the JP-08's OSC2 RANGE table (its firmware, as measured in enorrmann/roland-plugout-reveng, MIT): how many of the
- * 256 values give each semitone from -36 to +24; the octaves get the wider stretches, the knob's detents */
+// The JP-08's OSC2 RANGE table, as measured in enorrmann/roland-plugout-reveng (MIT).
+// Each entry counts the knob values for one semitone, -36 to +24; the octave detents get more.
 static const uint8_t SEMI_RUN[61] = {3, 2, 3, 2, 3, 2, 2, 3, 2, 3, 2, 2, 6, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 4, 8, 6,
                                      6, 6, 6, 6, 7, 6, 6, 6, 6, 6, 6, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 4, 4, 2, 3, 2,
                                      3, 2, 2, 3, 2, 3, 2, 2, 2};
@@ -147,7 +147,7 @@ void paramText(int p, int v, char *out, int n)
     case K_INDEX: std::snprintf(out, len, "%d", v + 1); return;
     case K_TUNE2: std::snprintf(out, len, "%+d CENT", (int)((float)(v - 128) * 60.0f / 127.5f)); return;
     case K_RANGE2: {
-        const int s = osc2Semitones(v), oct = (s + 36 + 6) / 12;   /* the nearest footage: 0 = 64' */
+        const int s = osc2Semitones(v), oct = (s + 36 + 6) / 12;   // the nearest footage; 0 is 64'
         const int rest = s - (oct - 3) * 12;
         if (rest == 0) {
             std::snprintf(out, len, "%s", RANGE[oct]);

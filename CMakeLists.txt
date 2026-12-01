@@ -90,8 +90,7 @@ target_link_libraries(OpenAm08 PRIVATE
     juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags)
 
-# a picture of the editor, without a window, and the plugin driven as a host would (tools/snapshot.cpp):
-#   -DOPENAM08_SNAPSHOT=ON
+# The snapshot tool and its checks (tools/snapshot.cpp): -DOPENAM08_SNAPSHOT=ON
 option(OPENAM08_SNAPSHOT "build OpenAm08Shot, the editor's picture" OFF)
 if(OPENAM08_SNAPSHOT)
     juce_add_console_app(OpenAm08Shot PRODUCT_NAME "OpenAm08Shot")
