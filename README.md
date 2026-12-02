@@ -1,7 +1,8 @@
 # OpenAM-08
 
 A polysynth in the spirit of the Roland JP-08, the Boutique Jupiter-8, mounted on a rack front with a backlit LCD. It
-loads the JP-08's own backup files (.PRM) and comes with 64 patches, 8 patch presets and 16 sequencer patterns.
+comes pre-loaded with Alan Marcero's JP-08 patch bank (64 patches, 8 patch presets and 16 sequencer patterns) and loads
+the JP-08's own backup files (.PRM).
 
 ![OpenAM-08 editor](docs/screenshots/preview.png)
 
