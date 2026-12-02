@@ -147,6 +147,16 @@ int main(int argc, char **argv)
             panel->lastPreset = 5;
             proc.lfoNow[am::UPPER] = 1.0f;       // the LFO peak; no block runs after this
             panel->touch(am::partParam(am::UPPER, am::CUTOFF));
+            juce::Component *c2 = nullptr;       // C2 held at 70% (no mouseUp), so its light strip shows
+            for (auto *k : panel->getChildren())
+                if (juce::String(typeid(*k).name()).contains("Ribbon") && (c2 == nullptr || k->getX() > c2->getX()))
+                    c2 = k;
+            const auto pad = amui::ribbonPad(c2->getBounds().toFloat());
+            const juce::Point<float> at(pad.getCentreX() - (float)c2->getX(), pad.getY() + 0.3f * pad.getHeight() - (float)c2->getY());
+            const auto t = juce::Time::getCurrentTime();
+            c2->mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at,
+                                           juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 0.0f, 0, 0, 0, 0, c2, c2, t, at, t, 1,
+                                           false));
         }
     }
     auto parts = [&ed] {

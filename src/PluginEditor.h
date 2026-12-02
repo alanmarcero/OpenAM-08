@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (FAKE5), AM-08 changes Alan Marcero */
-/* The editor draws the JP-08's controls at 1920 x 880 and scales them to the window.
+/* The editor draws the JP-08's controls at 1920 x 800 and scales them to the window.
  * Rows 1 and 2 are the JP-08's synth panel. Row 3 holds the controls that the JP-08 keeps in its settings.
  * In SEQ, the sixteen keys are the pattern's steps, and BANK - and BANK + select the pattern.
  *
@@ -13,7 +13,7 @@
 class Am08Panel : public juce::Component, private juce::Timer
 {
 public:
-    static constexpr int W = 1920, H = 880;
+    static constexpr int W = 1920, H = 800;
     explicit Am08Panel(Am08Processor &);
     ~Am08Panel() override;
     void paint(juce::Graphics &) override;
@@ -46,41 +46,36 @@ public:
     bool stepWritten = false;
 
 private:
-    struct Text {
-        juce::String s;
-        juce::Rectangle<float> r;
-        float size;
-        juce::Justification j;
-        juce::Colour c;
-    };
-    struct Icon {
-        juce::Rectangle<float> r;
-        int shape;
-    };
-
     void timerCallback() override;
     void build();
-    void paintBackground(juce::Graphics &, float sc);
+    void paintBackground(juce::Graphics &);
+    // The print and the parts in the cached background, recorded by build() in the order they are painted.
+    void art(std::function<void(juce::Graphics &)> f) { arts.push_back(std::move(f)); }
+    void text(const juce::String &s, float x, float capTop, juce::Justification j = juce::Justification::centred);
+    void namedLed(const juce::String &name, float cx, float capTop, std::function<float()> level);   // a name, an LED after it
+    void header(float x0, float x1, int row, const juce::String &title);
+    void ladder(int row, float x0, float x1);    // seven lines across the row's centre line, behind its slots
     // patch: a patch parameter of the edited part, or -1 to use fixed.
-    void fader(int patch, float cx, float row, const juce::String &label);
-    void knob(int patch, int fixed, float cx, float cy, float size, const juce::String &label, const juce::StringArray &marks = {},
-              const int *iconsOf = nullptr);
-    void slide(int patch, int fixed, float cx, float cy, float h, const juce::StringArray &labelsTopDown, bool labelsLeft = false);
-    juce::Component *key(float cx, float cy, float w, float h, const juce::String &label, std::function<void()> press,
-                         std::function<bool()> lit);
+    void fader(int patch, float cx, int row, const juce::String &name, bool ownLadder = true);
+    // A knob on its row's centre line, named on the name line. marks: a rotary switch's steps over span degrees (words,
+    // or icons where icons[i] >= 0); none: a pot. Returns its centre.
+    juce::Point<float> knob(int patch, int fixed, float cx, int row, const juce::String &title, const juce::StringArray &marks = {},
+                            const int *icons = nullptr, float span = 0.0f);
+    void dots(juce::Point<float> c, const std::vector<float> &degrees);
+    // A slide switch on its row's centre line; returns its bezel. Its words: a title on the switch-title line and a word
+    // above and below the bezel, or four words beside it.
+    juce::Rectangle<float> slide(int patch, int fixed, float cx, int row);
+    void twoWay(juce::Rectangle<float> bezel, const juce::String &title, const juce::String &top, const juce::String &bottom);
+    void fourWay(juce::Rectangle<float> bezel, const juce::String &title, const juce::StringArray &topDown);
+    juce::Component *key(juce::Rectangle<float> face, std::function<void()> press, std::function<bool()> lit);
     void mapKey(juce::Component *key, int param);   // a right click on the key maps a MIDI CC to param
-    void text(const juce::String &s, float cx, float cy, float size = 13.0f, float w = 120.0f,
-              juce::Colour c = amui::col::legend, juce::Justification j = juce::Justification::centred);
+    // a group's name between two rules with end ticks, from x0 to x1; the ticks point down, or up
+    void bracket(float x0, float x1, float capTop, const juce::String &name, bool down);
 
     amui::Look look;
     std::vector<std::unique_ptr<juce::Component>> parts;
     std::vector<Live *> live;
-    std::vector<Text> texts;
-    std::vector<std::pair<juce::Rectangle<float>, juce::String>> headers;
-    std::vector<juce::Rectangle<float>> slots;
-    std::vector<juce::Line<float>> rules;
-    std::vector<Icon> icons;
-    std::vector<juce::Rectangle<float>> dots;
+    std::vector<std::function<void(juce::Graphics &)>> arts;
     juce::Image background;
     float backgroundScale = 0.0f;
     juce::Component *lcd = nullptr;
@@ -95,6 +90,7 @@ class Am08Editor : public juce::AudioProcessorEditor
 {
 public:
     explicit Am08Editor(Am08Processor &);
+    ~Am08Editor() override;
     void resized() override;
 
 private:

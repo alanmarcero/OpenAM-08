@@ -12,15 +12,30 @@ using Panel = Am08Panel;
 namespace
 {
 constexpr double SHOW_FOR = 1.6;                       // seconds the LCD shows a touched control
-// Row y positions; top and bottom bound the slider travel.
-struct RowGeo {
-    float header, legend, top, bottom, knob;
-};
-constexpr RowGeo ROWS[3] = {{92, 128, 160, 284, 222}, {322, 358, 390, 514, 452}, {552, 588, 0, 0, 638}};
-constexpr float KEY_Y = 762.0f, SMALL_Y = 840.0f;
-constexpr float PAD = 0.18f;                           // knob inset per side (a fraction of the width), for the shadow
+constexpr float EAR = 48.0f, LEFT = 88.0f, RIGHT = 1832.0f, CONTROLS = 428.0f;   // the rack ears; the print's edges; the rows' left edge
+constexpr float ROW[3] = {98.0f, 268.0f, 438.0f};      // the rows' header bands
+// down from a band's top: the names' capital tops and the centre line (row 3 has no sliders: its knobs sit lower, clear
+// of their names); up from the centre line: a switch title's capital top
+constexpr float NAME = 30.4f, MID[3] = {99.0f, 99.0f, 108.0f}, TITLE = 50.6f;
+constexpr float PITCH = 14.9f;                         // two lines of legends: 1.55 capitals apart
+constexpr float TRAVEL = 6.0f * dim::rung;             // a cap's light pipe runs from the ladder's bottom line to its top
+// the key block: its rules, its lines' capital tops (group names, key names, hints), its keys' tops
+constexpr float BLOCK_TOP = 612.0f, BLOCK_BOTTOM = 770.0f, GROUP = 624.0f, NUMBER = 645.0f, HINT = 723.0f, KEYS = 663.0f, SOFT = 738.0f;
+const std::vector<float> POT{-150.0f, 0.0f, 150.0f};   // a pot's dots: its ends and its middle
+
+// a mark at angle a on a knob's scale: its edge that faces the knob on the ring r
+juce::Point<float> markAt(juce::Point<float> c, float a, float r, float w, float h)
+{
+    return c.getPointOnCircumference(r + std::abs(std::sin(a)) * w * 0.5f + std::abs(std::cos(a)) * h * 0.5f, a);
+}
+juce::Rectangle<int> knobBounds(juce::Point<float> c)
+{
+    return juce::Rectangle<float>(2.0f * dim::knobPaint, 2.0f * dim::knobPaint).withCentre(c).getSmallestIntegerContainer();
+}
+float legendWidth(const juce::String &s) { return textWidth(font(Face::legend, dim::legend), s); }
 
 // ------------------------------------------------------------------------- a parameter's control ---
+// Every part paints in panel units (setOrigin), so it snaps to the same pixels as the background.
 class Control : public juce::Component, public Panel::Live
 {
 public:
@@ -57,6 +72,7 @@ public:
         startV = get();
         press(e);
         panel.touch(index());
+        repaint();
     }
     void mouseDrag(const juce::MouseEvent &e) override
     {
@@ -68,6 +84,7 @@ public:
         if (!right)
             param()->endChangeGesture();
         right = false;
+        repaint();
     }
     void mouseWheelMove(const juce::MouseEvent &e, const juce::MouseWheelDetails &w) override
     {
@@ -102,42 +119,41 @@ protected:
 };
 
 // -------------------------------------------------------------------------------- a fader ---
+// Its bounds are its slot.
 class Fader : public Control
 {
 public:
     using Control::Control;
-    void paint(juce::Graphics &g) override { drawSliderCap(g, getLocalBounds().toFloat().reduced(0.0f, 18.0f), pos(), isMouseButtonDown()); }
+    void paint(juce::Graphics &g) override
+    {
+        g.setOrigin(-getPosition());
+        drawSliderCap(g, getBounds().toFloat().getCentre().translated(0.0f, TRAVEL * (0.5f - pos())), isMouseButtonDown());
+    }
 
 private:
     void drag(const juce::MouseEvent &e, float dy) override
     {
-        const float travel = ((float)getHeight() - 36.0f) * (e.mods.isShiftDown() ? 4.0f : 1.0f);
-        set(startV + (int)std::lround(dy / travel * (float)(def().hi - def().lo)));
+        set(startV + (int)std::lround(dy / (TRAVEL * (e.mods.isShiftDown() ? 4.0f : 1.0f)) * (float)(def().hi - def().lo)));
     }
 };
 
 // --------------------------------------------------------------------------------- a knob ---
-// steps: 0 for a pot, else the switch positions.
+// steps: 0 for a pot, else the switch positions. The pointer turns from a0 to a1 (radians).
 class Knob : public Control
 {
 public:
-    Knob(Panel &pn, int patchParam, int fixedParam, int steps) : Control(pn, patchParam, fixedParam), n(steps) {}
+    Knob(Panel &pn, int patchParam, int fixedParam, int steps, juce::Point<float> centre, float from, float to)
+        : Control(pn, patchParam, fixedParam), n(steps), c(centre), a0(from), a1(to)
+    {
+        setBounds(knobBounds(c));
+    }
     void paint(juce::Graphics &g) override
     {
-        const float sc = g.getInternalContext().getPhysicalPixelScaleFactor();
-        const auto r = getLocalBounds().toFloat().reduced((float)getWidth() * PAD);
-        if (body.isNull() || std::abs(sc - bodyScale) > 0.01f) {
-            bodyScale = sc;
-            const auto all = getLocalBounds().toFloat();
-            body = juce::Image(juce::Image::ARGB, juce::jmax(1, (int)std::ceil(all.getWidth() * sc)),
-                               juce::jmax(1, (int)std::ceil(all.getHeight() * sc)), true);
-            juce::Graphics bg(body);
-            bg.addTransform(juce::AffineTransform::scale(sc));
-            drawKnob(bg, r);
-        }
-        g.drawImage(body, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
-        drawKnobPointer(g, r, pos());
+        g.setOrigin(-getPosition());
+        drawKnob(g, c);
+        drawKnobPointer(g, c, a0 + (a1 - a0) * pos(), isMouseButtonDown());
     }
+    bool hitTest(int x, int y) override { return getPosition().toFloat().translated((float)x, (float)y).getDistanceFrom(c) < dim::knob * 0.5f; }
 
 private:
     void drag(const juce::MouseEvent &e, float dy) override
@@ -147,32 +163,38 @@ private:
         set(startV + (int)std::lround(dy / (perStep * (e.mods.isShiftDown() ? 4.0f : 1.0f))));
     }
     int n;
-    juce::Image body;
-    float bodyScale = 0.0f;
+    juce::Point<float> c;
+    float a0, a1;
 };
 
 // ------------------------------------------------------------------------ a slide switch ---
 class Slide : public Control
 {
 public:
-    using Control::Control;
+    Slide(Panel &pn, int patchParam, int fixedParam, juce::Point<float> centre) : Control(pn, patchParam, fixedParam)
+    {
+        bezel = switchBezel(centre, count());
+        setBounds(bezel.getSmallestIntegerContainer());
+    }
     void paint(juce::Graphics &g) override
     {
-        drawSwitch(g, getLocalBounds().toFloat().reduced(1.0f), def().hi - def().lo + 1, get() - def().lo);
+        g.setOrigin(-getPosition());
+        drawSwitchLever(g, bezel, switchStop(bezel, count(), get() - def().lo));
     }
+    juce::Rectangle<float> bezel;
 
 private:
+    int count() const { return def().hi - def().lo + 1; }
     void press(const juce::MouseEvent &e) override
     {
-        const int n = def().hi - def().lo + 1;
-        const float lever = (float)getHeight() * (1.0f - ((float)(get() - def().lo) + 0.5f) / (float)n);
-        set(get() + (e.position.y < lever ? 1 : -1));
+        set(get() + (e.position.y + (float)getY() < switchStop(bezel, count(), get() - def().lo) ? 1 : -1));
     }
     void drag(const juce::MouseEvent &e, float) override
     {
-        const int n = def().hi - def().lo + 1;
-        const float f = 1.0f - juce::jlimit(0.0f, 0.999f, e.position.y / (float)getHeight());
-        set(def().lo + (int)(f * (float)n));
+        // the stop nearest the mouse
+        const int n = count();
+        const float s0 = switchStop(bezel, n, 0), pitch = s0 - switchStop(bezel, n, 1);
+        set(def().lo + juce::jlimit(0, n - 1, (int)std::lround((s0 - e.position.y - (float)getY()) / pitch)));
     }
 };
 
@@ -180,13 +202,14 @@ private:
 class Volume : public juce::Component, public Panel::Live
 {
 public:
-    explicit Volume(Panel &pn) : panel(pn), q(pn.proc.apvts.getParameter("volume")) {}
+    Volume(Panel &pn, juce::Point<float> centre) : panel(pn), q(pn.proc.apvts.getParameter("volume")), c(centre) { setBounds(knobBounds(c)); }
     void paint(juce::Graphics &g) override
     {
-        const auto r = getLocalBounds().toFloat().reduced((float)getWidth() * PAD);
-        drawKnob(g, r);
-        drawKnobPointer(g, r, q->getValue());
+        g.setOrigin(-getPosition());
+        drawKnob(g, c);
+        drawKnobPointer(g, c, juce::degreesToRadians(-150.0f + 300.0f * q->getValue()), isMouseButtonDown());
     }
+    bool hitTest(int x, int y) override { return getPosition().toFloat().translated((float)x, (float)y).getDistanceFrom(c) < dim::knob * 0.5f; }
     void poll() override
     {
         if (std::abs(q->getValue() - shown) < 1e-5f)
@@ -202,6 +225,7 @@ public:
         }
         start = q->getValue();
         q->beginChangeGesture();
+        repaint();
     }
     void mouseDrag(const juce::MouseEvent &e) override
     {
@@ -212,6 +236,7 @@ public:
     {
         if (!e.mods.isPopupMenu())
             q->endChangeGesture();
+        repaint();
     }
     void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override
     {
@@ -223,22 +248,32 @@ public:
 private:
     Panel &panel;
     juce::RangedAudioParameter *q;
+    juce::Point<float> c;
     float shown = -1.0f, start = 0.0f;
 };
 
 // --------------------------------------------------------------------------------- a key ---
 // Held, the key repeats onDown (repeats) or runs onHold once.
-// onUp gets whether onHold ran.
+// onUp gets whether onHold ran. Its bounds take in its light; only its face takes the mouse.
 class Key : public juce::Component, public Panel::Live, private juce::Timer
 {
 public:
-    Key(std::function<void(bool)> down, std::function<bool()> lit) : onDown(std::move(down)), isLit(std::move(lit)) {}
+    Key(juce::Rectangle<float> keyFace, std::function<void(bool)> down, std::function<bool()> lit)
+        : onDown(std::move(down)), face(keyFace), isLit(std::move(lit))
+    {
+        setBounds(face.expanded(dim::keyGlow).getSmallestIntegerContainer());
+    }
     std::function<void(bool)> onDown;
     std::function<void()> onHold;
     std::function<void(bool)> onUp;
     std::function<void(juce::Component &)> onMenu;   // a right click: the MIDI CC menu of the parameter it switches
     bool repeats = false;
-    void paint(juce::Graphics &g) override { drawKey(g, getLocalBounds().toFloat().reduced(2.0f, 3.0f), shownLit, isMouseButtonDown(), isMouseOver()); }
+    void paint(juce::Graphics &g) override
+    {
+        g.setOrigin(-getPosition());
+        drawKey(g, face, shownLit, isMouseButtonDown(), isMouseOver());
+    }
+    bool hitTest(int x, int y) override { return face.contains(getPosition().toFloat().translated((float)x, (float)y)); }
     void poll() override
     {
         const bool l = isLit && isLit();
@@ -291,30 +326,35 @@ private:
         if (onDown)
             onDown(false);
     }
+    juce::Rectangle<float> face;
     std::function<bool()> isLit;
     bool shownLit = false, held = false, right = false;
 };
 
 // ------------------------------------------------------------------------------ a ribbon ---
+// C1 lights its strip from the middle to the touch, C2 from the bottom.
 class Ribbon : public juce::Component, public Panel::Live
 {
 public:
-    Ribbon(Panel &pn, bool pitchStrip) : panel(pn), pitch(pitchStrip) {}
-    void paint(juce::Graphics &g) override { drawRibbon(g, getLocalBounds().toFloat().reduced(2.0f), value, touched, pitch); }
-    void poll() override {}
-    void mouseDown(const juce::MouseEvent &e) override
+    Ribbon(Panel &pn, bool pitchStrip, juce::Rectangle<float> area) : panel(pn), pitch(pitchStrip), value(pitchStrip ? 0.5f : 0.0f)
     {
-        touched = true;
-        mouseDrag(e);
+        setBounds(area.toNearestInt());
     }
+    void paint(juce::Graphics &g) override
+    {
+        g.setOrigin(-getPosition());
+        drawRibbonLight(g, getBounds().toFloat(), pitch ? 0.5f : 0.0f, value);
+    }
+    void poll() override {}
+    void mouseDown(const juce::MouseEvent &e) override { mouseDrag(e); }
     void mouseDrag(const juce::MouseEvent &e) override
     {
-        value = juce::jlimit(0.0f, 1.0f, 1.0f - (e.position.y - 30.0f) / ((float)getHeight() - 60.0f));
+        const auto pad = ribbonPad(getBounds().toFloat());
+        value = juce::jlimit(0.0f, 1.0f, 1.0f - (e.position.y + (float)getY() - pad.getY()) / pad.getHeight());
         send();
     }
     void mouseUp(const juce::MouseEvent &) override
     {
-        touched = false;
         value = pitch ? 0.5f : 0.0f;
         send();
     }
@@ -329,16 +369,23 @@ private:
         repaint();
     }
     Panel &panel;
-    bool pitch, touched = false;
-    float value = 0.5f;
+    bool pitch;
+    float value;
 };
 
 // -------------------------------------------------------------------------------- an LED ---
 class Led : public juce::Component, public Panel::Live
 {
 public:
-    explicit Led(std::function<float()> l) : level(std::move(l)) {}
-    void paint(juce::Graphics &g) override { drawLed(g, getLocalBounds().toFloat().getCentre(), (float)getWidth() * 0.34f, shown); }
+    Led(juce::Point<float> centre, std::function<float()> l) : c(centre), level(std::move(l))
+    {
+        setBounds(juce::Rectangle<float>(2.0f * dim::ledGlow, 2.0f * dim::ledGlow).withCentre(c).getSmallestIntegerContainer());
+    }
+    void paint(juce::Graphics &g) override
+    {
+        g.setOrigin(-getPosition());
+        drawLed(g, c, shown);
+    }
     void poll() override
     {
         const float v = level();
@@ -349,16 +396,27 @@ public:
     }
 
 private:
+    juce::Point<float> c;
     std::function<float()> level;
     float shown = -1.0f;
 };
 
 // --------------------------------------------------------------------------------- the LCD ---
+// Its bounds are the module's bezel; the background holds the bezel and glass, this paints the characters and the
+// glass's reflection.
 class Lcd : public juce::Component
 {
 public:
-    explicit Lcd(Panel &pn) : panel(pn) {}
-    void paint(juce::Graphics &g) override { drawLcd(g, getLocalBounds().toFloat(), panel.lcdLine(0), panel.lcdLine(1)); }
+    Lcd(Panel &pn, juce::Rectangle<float> bezelArea) : panel(pn), bezel(bezelArea) { setBounds(bezel.getSmallestIntegerContainer()); }
+    void paint(juce::Graphics &g) override
+    {
+        g.setOrigin(-getPosition());
+        // 20 characters of 6 dots and two lines of 8 with 1.5 between: 3 units a dot
+        const auto glass = lcdGlass(bezel);
+        drawDotMatrix(g, juce::Rectangle<float>(357.0f, 52.5f).withCentre(glass.getCentre()), {panel.lcdLine(0), panel.lcdLine(1)}, 20,
+                      col::dotLit, col::dotGhost);
+        drawLcdSheen(g, bezel);
+    }
     void mouseDown(const juce::MouseEvent &) override { panel.patchMenu(getScreenBounds()); }
     void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override
     {
@@ -368,6 +426,7 @@ public:
 
 private:
     Panel &panel;
+    juce::Rectangle<float> bezel;
 };
 
 // Icons for the stepped knobs' marks; -1 shows the word.
@@ -704,68 +763,123 @@ void Panel::importPatches()
 }
 
 /* ------------------------------------------------------------------------------- the build --- */
-void Panel::text(const juce::String &s, float cx, float cy, float size, float w, juce::Colour c, juce::Justification j)
+void Panel::text(const juce::String &s, float x, float capTop, juce::Justification j)
 {
-    texts.push_back({s, {cx - w * 0.5f, cy - size, w, size * 2.0f}, size, j, c});
+    if (s.isNotEmpty())
+        art([=](juce::Graphics &g) { drawText(g, s, x, capTop, j); });
 }
 
-void Panel::fader(int patch, float cx, float row, const juce::String &label)
+void Panel::namedLed(const juce::String &name, float cx, float capTop, std::function<float()> level)
 {
-    const RowGeo &g = ROWS[(int)row];
-    auto *f = add<Fader>(*this, patch, -1);
-    f->setBounds(juce::Rectangle<float>(cx - 22.0f, g.top - 18.0f, 44.0f, g.bottom - g.top + 36.0f).toNearestInt());
-    slots.push_back({cx - 22.0f, g.top, 44.0f, g.bottom - g.top});
-    text(label, cx, g.legend, 14.0f, 120.0f);
+    const float w = legendWidth(name), x = cx - (w + 17.0f) * 0.5f;
+    text(name, x, capTop, juce::Justification::left);
+    add<Led>(juce::Point<float>(x + w + 11.0f, capTop + dim::legend * 0.5f), std::move(level));
 }
 
-void Panel::knob(int patch, int fixed, float cx, float cy, float size, const juce::String &label, const juce::StringArray &marks,
-                 const int *iconsOf)
+void Panel::header(float x0, float x1, int row, const juce::String &title)
 {
-    auto *k = add<Knob>(*this, patch, fixed, marks.size());
-    k->setBounds(juce::Rectangle<float>(size, size).withCentre({cx, cy}).expanded(size * PAD / (1.0f - 2.0f * PAD)).toNearestInt());
-    if (label.isNotEmpty())
-        text(label, cx, cy - size * 0.5f - (marks.isEmpty() ? 16.0f : 34.0f), 14.0f, 130.0f);
+    art([=](juce::Graphics &g) { drawHeader(g, {x0, ROW[row], x1 - x0, dim::band}, title); });
+}
+
+void Panel::ladder(int row, float x0, float x1)
+{
+    const float cy = ROW[row] + MID[row];
+    art([=](juce::Graphics &g) {
+        for (int i = -3; i <= 3; i++)
+            drawRule(g, {{x0, cy + (float)i * dim::rung}, {x1, cy + (float)i * dim::rung}});
+    });
+}
+
+void Panel::fader(int patch, float cx, int row, const juce::String &name, bool ownLadder)
+{
+    const auto slot = juce::Rectangle<float>(dim::slotW, dim::slotH).withCentre({cx, ROW[row] + MID[row]});
+    if (ownLadder)
+        ladder(row, slot.getX() - dim::stub, slot.getRight() + dim::stub);
+    art([slot](juce::Graphics &g) { drawSlot(g, slot); });
+    add<Fader>(*this, patch, -1)->setBounds(slot.getSmallestIntegerContainer());
+    text(name, cx, ROW[row] + NAME);
+}
+
+juce::Point<float> Panel::knob(int patch, int fixed, float cx, int row, const juce::String &title, const juce::StringArray &marks,
+                               const int *icons, float span)
+{
+    // 30 degrees a step: a six-step scale from -60 to +90, as the JP-08's, the others even about the top
+    const juce::Point<float> c(cx, ROW[row] + MID[row]);
     const int n = marks.size();
+    const float step = n < 2 ? 0.0f : span > 0.0f ? span / (float)(n - 1) : 30.0f;
+    const float first = n == 0 ? -150.0f : n == 6 && span == 0.0f ? -60.0f : -step * (float)(n - 1) * 0.5f;
+    const float last = n == 0 ? 150.0f : first + step * (float)(n - 1);
+    add<Knob>(*this, patch, fixed, n, c, juce::degreesToRadians(first), juce::degreesToRadians(last));
+    text(title, cx, ROW[row] + NAME);
+    std::vector<float> at;
     for (int i = 0; i < n; i++) {
-        const float a = knobAngle(n > 1 ? (float)i / (float)(n - 1) : 0.0f);
-        const juce::Point<float> c(cx, cy);
-        dots.push_back(juce::Rectangle<float>(3.2f, 3.2f).withCentre(c.getPointOnCircumference(size * 0.5f + 5.0f, a)));
-        const auto at = c.getPointOnCircumference(size * 0.5f + 19.0f, a);
-        if (iconsOf != nullptr && iconsOf[i] >= 0) {
-            icons.push_back({juce::Rectangle<float>(17.0f, 10.0f).withCentre(at), iconsOf[i]});
+        const float a = juce::degreesToRadians(first + step * (float)i);
+        const int icon = icons != nullptr ? icons[i] : -1;
+        at.push_back(first + step * (float)i);
+        if (icon == IC_NOISE) {                  // the JP-08's noise: a line down from its dot to a burst of bars
+            const auto d = c.getPointOnCircumference(dim::dotRing, a);
+            art([d](juce::Graphics &g) {
+                drawRule(g, {d, d.translated(0.0f, 13.5f)}, dim::thin);
+                drawWaveIcon(g, juce::Rectangle<float>(12.5f, 16.0f).withCentre(d.translated(0.0f, 26.0f)), IC_NOISE);
+            });
             continue;
         }
-        text(marks[i], at.x + std::sin(a) * 9.0f, at.y + 6.0f, 12.0f, 70.0f);
+        if (icon >= 0) {
+            const auto box = juce::Rectangle<float>(14.0f, 9.0f).withCentre(markAt(c, a, dim::markRing, 14.0f, 9.0f));
+            art([box, icon](juce::Graphics &g) { drawWaveIcon(g, box, icon); });
+            continue;
+        }
+        const auto m = markAt(c, a, dim::markRing, legendWidth(marks[i]), dim::legend);
+        text(marks[i], m.x, m.y - dim::legend * 0.5f);
     }
-    if (n == 0)
-        for (float f : {0.0f, 0.5f, 1.0f})
-            dots.push_back(juce::Rectangle<float>(3.2f, 3.2f).withCentre(juce::Point<float>(cx, cy).getPointOnCircumference(size * 0.5f + 5.0f, knobAngle(f))));
+    dots(c, at);
+    return c;
 }
 
-void Panel::slide(int patch, int fixed, float cx, float cy, float h, const juce::StringArray &labelsTopDown, bool labelsLeft)
+void Panel::dots(juce::Point<float> c, const std::vector<float> &degrees)
 {
-    auto *s = add<Slide>(*this, patch, fixed);
-    s->setBounds(juce::Rectangle<float>(18.0f, h).withCentre({cx, cy}).toNearestInt());
-    const int n = labelsTopDown.size();
-    for (int i = 0; i < n; i++) {
-        const float y = cy - h * 0.5f + 10.0f + (h - 20.0f) * (n > 1 ? (float)i / (float)(n - 1) : 0.5f);
-        const float x = labelsLeft ? cx - 16.0f - 40.0f : cx + 14.0f;
-        text(labelsTopDown[i], x + 20.0f, y + 6.0f, 12.5f, 40.0f, col::legend,
-             labelsLeft ? juce::Justification::centredRight : juce::Justification::centredLeft);
-    }
+    art([c, degrees](juce::Graphics &g) {
+        for (float d : degrees)
+            drawDot(g, c.getPointOnCircumference(dim::dotRing, juce::degreesToRadians(d)));
+    });
 }
 
-juce::Component *Panel::key(float cx, float cy, float w, float h, const juce::String &label, std::function<void()> press,
-                            std::function<bool()> lit)
+juce::Rectangle<float> Panel::slide(int patch, int fixed, float cx, int row)
 {
-    auto *k = add<Key>([action = std::move(press)](bool) {
+    const auto bezel = add<Slide>(*this, patch, fixed, juce::Point<float>(cx, ROW[row] + MID[row]))->bezel;
+    art([bezel](juce::Graphics &g) { drawSwitchBezel(g, bezel); });
+    return bezel;
+}
+
+void Panel::twoWay(juce::Rectangle<float> bezel, const juce::String &title, const juce::String &top, const juce::String &bottom)
+{
+    // the title, then the top position's word under it at the two-line pitch; the bottom one's under the bezel
+    text(title, bezel.getCentreX(), bezel.getCentreY() - TITLE);
+    text(top, bezel.getCentreX(), bezel.getCentreY() - TITLE + PITCH);
+    text(bottom, bezel.getCentreX(), bezel.getBottom() + 5.4f);
+}
+
+void Panel::fourWay(juce::Rectangle<float> bezel, const juce::String &title, const juce::StringArray &topDown)
+{
+    // a dot at each stop, its word beside it; the words spread to a legend's pitch
+    const float x = bezel.getRight() + 4.5f;
+    float right = x;
+    for (int i = 0; i < 4; i++) {
+        const auto d = juce::Point<float>(x, switchStop(bezel, 4, 3 - i));
+        art([d](juce::Graphics &g) { drawDot(g, d); });
+        text(topDown[i], x + 5.0f, bezel.getCentreY() + ((float)i - 1.5f) * 13.5f - dim::legend * 0.5f, juce::Justification::left);
+        right = juce::jmax(right, x + 5.0f + legendWidth(topDown[i]));
+    }
+    text(title, (bezel.getX() + right) * 0.5f, bezel.getCentreY() - TITLE);
+}
+
+juce::Component *Panel::key(juce::Rectangle<float> face, std::function<void()> press, std::function<bool()> lit)
+{
+    art([face](juce::Graphics &g) { drawKeyWell(g, face); });
+    return add<Key>(face, [action = std::move(press)](bool) {
         if (action)
             action();
     }, std::move(lit));
-    k->setBounds(juce::Rectangle<float>(w, h).withCentre({cx, cy}).toNearestInt());
-    if (label.isNotEmpty())
-        text(label, cx, cy - h * 0.5f - 15.0f, 13.0f, 120.0f);
-    return k;
 }
 
 void Panel::mapKey(juce::Component *k, int param)
@@ -773,149 +887,234 @@ void Panel::mapKey(juce::Component *k, int param)
     ((Key *)k)->onMenu = [this, param](juce::Component &c) { proc.midiCc.showMenu(proc.param(param)->paramID, c); };
 }
 
+void Panel::bracket(float x0, float x1, float capTop, const juce::String &name, bool down)
+{
+    const float y = capTop + dim::legend * 0.5f, mid = (x0 + x1) * 0.5f, half = legendWidth(name) * 0.5f + 7.0f;
+    const float tick = down ? 8.0f : -8.0f;
+    text(name, mid, capTop);
+    art([=](juce::Graphics &g) {
+        drawRule(g, {{x0, y + tick}, {x0, y}, {mid - half, y}});
+        drawRule(g, {{mid + half, y}, {x1, y}, {x1, y + tick}});
+    });
+}
+
 void Panel::build()
 {
-    const auto header = [this](float x0, float x1, int row, const juce::String &t) {
-        headers.push_back({{x0, ROWS[row].header, x1 - x0, 18.0f}, t});
-    };
-    const float r1 = ROWS[0].knob, r2 = ROWS[1].knob, r3 = ROWS[2].knob;
+    const float r1 = ROW[0] + MID[0], r3 = ROW[2] + MID[2];
+    art([](juce::Graphics &g) {
+        // the subtitle in the logo's face: two lines from the logo's cap top to its baseline
+        const float cap = 32.0f / (1.0f + PITCH / dim::legend);
+        drawText(g, "POLYPHONIC", LEFT, 30.0f, juce::Justification::left, Face::logo, cap);
+        drawText(g, "SYNTHESIZER", LEFT, 62.0f - cap, juce::Justification::left, Face::logo, cap);
+        drawLogo(g, RIGHT, 30.0f, 32.0f);
+        drawRule(g, {{LEFT, 82.0f}, {RIGHT, 82.0f}}, dim::frameRule);
+    });
 
-    add<Ribbon>(*this, true)->setBounds(92, 92, 96, 574);
-    add<Ribbon>(*this, false)->setBounds(204, 92, 96, 574);
-    text("C1", 140, 682, 13.0f);
-    text("C2", 252, 682, 13.0f);
+    const auto c1 = juce::Rectangle<float>(LEFT, ROW[0], 135.0f, 487.0f), c2 = c1.translated(162.0f, 0.0f);
+    art([c1, c2](juce::Graphics &g) {
+        drawRibbon(g, c1, true);
+        drawRibbon(g, c2, false);
+    });
+    add<Ribbon>(*this, true, c1);
+    add<Ribbon>(*this, false, c2);
+    text("C1", c1.getCentreX(), c1.getBottom() + 8.0f);
+    text("C2", c2.getCentreX(), c2.getBottom() + 8.0f);
 
     // ------------------------------------------------------------------- row 1 ---
-    header(330, 592, 0, "LFO");
-    fader(LFO_RATE, 366, 0, "RATE");
-    fader(LFO_DELAY, 430, 0, "DELAY TIME");
-    knob(LFO_WAVE, -1, 522, r1, 58, "", {"", "", "", "", "RND", ""}, LFO_ICONS);
+    header(CONTROLS, 698, 0, "LFO");
+    fader(LFO_RATE, 460, 0, "");
+    namedLed("RATE", 460, ROW[0] + NAME, [this] { return juce::jmax(0.0f, proc.lfoNow[proc.editPart.load()].load()); });
+    fader(LFO_DELAY, 533, 0, "DELAY TIME");
+    knob(LFO_WAVE, -1, 630, 0, "", {"", "", "", "", "RND", ""}, LFO_ICONS);
 
-    header(600, 980, 0, "VCO MOD");
-    fader(OSC_LFO_MOD, 636, 0, "LFO MOD");
-    fader(OSC_ENV_MOD, 700, 0, "ENV MOD");
-    text("FREQ MOD", 790, ROWS[0].legend, 14.0f);
-    slide(OSC_MOD_DST, -1, 772, r1, 92, {"VCO-1", "1+2", "VCO-2"});
-    fader(PWM, 870, 0, "PULSE WIDTH MOD");
-    slide(PWM_SRC, -1, 926, r1, 92, {"LFO", "M", "ENV-1"});
-
-    header(988, 1278, 0, "VCO-1");
-    fader(OSC1_XMOD, 1024, 0, "CROSS MOD");
-    knob(OSC1_RANGE, -1, 1112, r1, 58, "", {"64", "32", "16", "8", "4", "2"});
-    knob(OSC1_WAVE, -1, 1216, r1, 58, "", {"", "", "", "", "", ""}, VCO1_ICONS);
-
-    header(1286, 1690, 0, "VCO-2");
-    text("SYNC", 1318, ROWS[0].legend, 14.0f);
-    slide(OSC2_SYNC, -1, 1318, r1, 62, {});
-    text("ON", 1318, r1 - 44, 12.5f);
-    text("OFF", 1318, r1 + 48, 12.5f);
-    knob(OSC2_RANGE, -1, 1412, r1, 62, "", {});
-    for (int s : {-36, -24, -12, 0, 12, 24}) {                // each footage label, where the knob first reaches it
-        int v = 0;
-        while (v < 255 && osc2Semitones(v) < s)
-            v++;
-        const float a = knobAngle((float)v / 255.0f);
-        const auto at = juce::Point<float>(1412, r1).getPointOnCircumference(55.0f, a);
-        static const char *const FEET[6] = {"64", "32", "16", "8", "4", "2"};
-        text(FEET[(s + 36) / 12], at.x, at.y + 5.0f, 11.0f, 30.0f);
+    header(705, 1034, 0, "VCO MOD");
+    fader(OSC_LFO_MOD, 736, 0, "LFO MOD");
+    fader(OSC_ENV_MOD, 809, 0, "ENV MOD");
+    {
+        // FREQ MOD: the JP-08's brackets join each word to a dot at its lever position
+        const auto fm = slide(OSC_MOD_DST, -1, 874, 0);
+        twoWay(fm, "FREQ MOD", "VCO-1", "");
+        const float l = fm.getX() - 4.5f, r = fm.getRight() + 4.5f, xl = l - 4.0f, xr = r + 4.0f, low = fm.getBottom() + 12.5f;
+        const float topWord = fm.getCentreY() - TITLE + PITCH + dim::legend * 0.5f, wordEnd = fm.getCentreX() + legendWidth("VCO-1") * 0.5f + 3.0f;
+        const float top = switchStop(fm, 3, 2), middle = switchStop(fm, 3, 1), bottom = switchStop(fm, 3, 0);
+        text("VCO-1+2", xl, low);
+        text("VCO-2", xr, low + PITCH);
+        art([=](juce::Graphics &g) {
+            drawRule(g, {{wordEnd, topWord}, {xr, topWord}, {xr, top}, {r, top}});
+            drawRule(g, {{l, middle}, {xl, middle}, {xl, low - 3.5f}});
+            drawRule(g, {{r, bottom}, {xr, bottom}, {xr, low + PITCH - 3.5f}});
+            for (auto d : {juce::Point<float>(r, top), juce::Point<float>(l, middle), juce::Point<float>(r, bottom)})
+                drawDot(g, d);
+        });
     }
-    text("TUNE", 1514, ROWS[0].legend, 14.0f);
-    knob(OSC2_TUNE, -1, 1514, r1, 50, "", {});
-    text("-", 1490, r1 + 36, 14.0f, 20.0f);
-    text("+", 1538, r1 + 36, 14.0f, 20.0f);
-    knob(OSC2_WAVE, -1, 1618, r1, 56, "", {"", "", "", "", "", ""}, VCO2_ICONS);
-    text("LOW FREQ", 1672, r1 + 60, 11.0f, 70.0f);
+    fader(PWM, 939, 0, "");
+    text("PULSE WIDTH MOD", (939.0f + 1004.0f) * 0.5f, ROW[0] + NAME);
+    {
+        // PWM's source: the ladder's middle line runs on toward the switch's middle position
+        const auto src = slide(PWM_SRC, -1, 1004, 0);
+        twoWay(src, "", "LFO", "ENV-1");
+        text("M", src.getRight() + 4.0f, r1 - dim::legend * 0.5f, juce::Justification::left);
+        art([src, r1](juce::Graphics &g) { drawRule(g, {{939.0f + dim::slotW * 0.5f + dim::stub, r1}, {src.getX() - 4.8f, r1}}); });
+    }
 
-    header(1698, 1840, 0, "");
-    text("VCO-1", 1769, ROWS[0].header + 4.0f, 10.0f, 60.0f, col::face);
-    text("VCO-2", 1769, ROWS[0].header + 15.0f, 10.0f, 60.0f, col::face);
-    text("SOURCE MIX", 1769, ROWS[0].legend, 14.0f);
-    knob(MIX, -1, 1769, r1, 56, "", {});
+    header(1041, 1339, 0, "VCO-1");
+    fader(OSC1_XMOD, 1077, 0, "CROSS MOD");
+    knob(OSC1_RANGE, -1, 1175, 0, "", {"64", "32", "16", "8", "4", "2"});
+    knob(OSC1_WAVE, -1, 1280, 0, "", {"", "", "", "", "", ""}, VCO1_ICONS);
+
+    header(1346, 1738, 0, "VCO-2");
+    twoWay(slide(OSC2_SYNC, -1, 1378, 0), "SYNC", "ON", "OFF");
+    {
+        // VCO-2 RANGE is continuous: an arc, and each footage where the knob first reaches it
+        const auto c = knob(OSC2_RANGE, -1, 1476, 0, "");
+        static const char *const FEET[6] = {"64", "32", "16", "8", "4", "2"};
+        for (int f = 0; f < 6; f++) {
+            int v = 0;
+            while (v < 255 && osc2Semitones(v) < 12 * f - 36)
+                v++;
+            const float a = juce::degreesToRadians(-150.0f + 300.0f * (float)v / 255.0f);
+            const auto m = markAt(c, a, dim::dotRing, legendWidth(FEET[f]), dim::legend);
+            text(FEET[f], m.x, m.y - dim::legend * 0.5f);
+        }
+        art([c](juce::Graphics &g) {
+            juce::Path arc;
+            arc.addCentredArc(c.x, c.y, 32.7f, 32.7f, 0.0f, juce::degreesToRadians(-150.0f), juce::degreesToRadians(150.0f), true);
+            drawLines(g, arc, dim::thin);
+        });
+    }
+    {
+        // TUNE: a dot at the middle, minus and plus at the ends
+        const auto c = knob(OSC2_TUNE, -1, 1581, 0, "TUNE");
+        dots(c, {0.0f});
+        for (int s : {-1, 1}) {
+            const auto m = c.getPointOnCircumference(dim::dotRing, juce::degreesToRadians(146.0f * (float)s));
+            text(s < 0 ? juce::String(juce::CharPointer_UTF8("\xe2\x88\x92")) : "+", m.x, m.y - dim::legend * 0.5f);
+        }
+    }
+    {
+        // VCO-2 WAVE: its last three steps play at LOW FREQ, marked by an arc inside the dots
+        const auto c = knob(OSC2_WAVE, -1, 1686, 0, "", {"", "", "", "", "", ""}, VCO2_ICONS);
+        text("LOW", c.x + 44.0f, c.y + 23.0f);
+        text("FREQ", c.x + 44.0f, c.y + 23.0f + PITCH);
+        art([c](juce::Graphics &g) {
+            juce::Path arc;
+            arc.addCentredArc(c.x, c.y, 32.5f, 32.5f, 0.0f, juce::degreesToRadians(24.0f), juce::degreesToRadians(132.0f), true);
+            drawLines(g, arc, dim::thin);
+        });
+    }
+    art([](juce::Graphics &g) { drawMiniHeader(g, {1745.0f, ROW[0], RIGHT - 1745.0f, dim::band}, "VCO-1", "VCO-2"); });
+    dots(knob(MIX, -1, 1791, 0, "SOURCE MIX"), POT);
 
     // ------------------------------------------------------------------- row 2 ---
-    header(330, 418, 1, "HPF");
-    fader(HPF, 374, 1, "CUTOFF");
+    header(CONTROLS, 493, 1, "HPF");
+    fader(HPF, 460, 1, "CUTOFF");
 
-    header(426, 928, 1, "VCF");
-    fader(CUTOFF, 462, 1, "CUTOFF");
-    fader(RESO, 524, 1, "RES");
-    text("SLOPE", 594, ROWS[1].legend, 14.0f);
-    slide(SLOPE, -1, 594, r2, 62, {});
-    text("-12dB", 594, r2 - 44, 12.5f);
-    text("-24dB", 594, r2 + 48, 12.5f);
-    fader(FLT_LFO_MOD, 664, 1, "LFO MOD");
-    fader(ENV_MOD, 728, 1, "ENV MOD");
-    slide(ENV_MOD_SRC, -1, 796, r2, 62, {});
-    text("ENV-1", 796, r2 - 44, 12.5f);
-    text("ENV-2", 796, r2 + 48, 12.5f);
-    fader(KEY_FOLLOW, 876, 1, "KEY FOLLOW");
+    header(500, 981, 1, "VCF");
+    ladder(1, 533.0f - dim::slotW * 0.5f - dim::stub, 606.0f + dim::slotW * 0.5f + dim::stub);
+    fader(CUTOFF, 533, 1, "CUTOFF", false);
+    fader(RESO, 606, 1, "RES", false);
+    twoWay(slide(SLOPE, -1, 671, 1), "SLOPE", juce::CharPointer_UTF8("\xe2\x88\x92" "12dB"), juce::CharPointer_UTF8("\xe2\x88\x92" "24dB"));
+    fader(FLT_LFO_MOD, 736, 1, "LFO MOD");
+    fader(ENV_MOD, 809, 1, "ENV MOD");
+    twoWay(slide(ENV_MOD_SRC, -1, 874, 1), "", "ENV-1", "ENV-2");
+    fader(KEY_FOLLOW, 939, 1, "KEY FOLLOW");
 
-    header(936, 1104, 1, "VCA");
-    fader(AMP_LEVEL, 972, 1, "LEVEL");
-    text("LFO MOD", 1050, ROWS[1].legend, 14.0f);
-    slide(AMP_LFO_MOD, -1, 1062, r2, 92, {"3", "2", "1", "0"}, true);
+    header(988, 1117, 1, "VCA");
+    fader(AMP_LEVEL, 1012, 1, "LEVEL");
+    fourWay(slide(AMP_LFO_MOD, -1, 1077, 1), "LFO MOD", {"3", "2", "1", "0"});
 
-    header(1112, 1454, 1, "ENV-1");
-    fader(ENV1_A, 1148, 1, "A");
-    fader(ENV1_D, 1208, 1, "D");
-    fader(ENV1_S, 1268, 1, "S");
-    fader(ENV1_R, 1328, 1, "R");
-    slide(ENV1_POL, -1, 1404, r2, 62, {});
-    icons.push_back({juce::Rectangle<float>(18.0f, 10.0f).withCentre({1404, r2 - 44}), 100});
-    icons.push_back({juce::Rectangle<float>(18.0f, 10.0f).withCentre({1404, r2 + 44}), 101});
+    header(1124, 1447, 1, "ENV-1");
+    ladder(1, 1142.0f - dim::slotW * 0.5f - dim::stub, 1361.0f + dim::slotW * 0.5f + dim::stub);
+    fader(ENV1_A, 1142, 1, "A", false);
+    fader(ENV1_D, 1215, 1, "D", false);
+    fader(ENV1_S, 1288, 1, "S", false);
+    fader(ENV1_R, 1361, 1, "R", false);
+    {
+        // POLARITY: the envelope above, inverted below
+        const auto pol = slide(ENV1_POL, -1, 1426, 1);
+        art([pol](juce::Graphics &g) {
+            const auto icon = juce::Rectangle<float>(18.0f, dim::legend);
+            drawEnvelope(g, icon.withCentre({pol.getCentreX(), pol.getCentreY() - TITLE + PITCH + dim::legend * 0.5f}), false);
+            drawEnvelope(g, icon.withCentre({pol.getCentreX(), pol.getBottom() + 5.4f + dim::legend * 0.5f}), true);
+        });
+    }
 
-    header(1462, 1840, 1, "ENV-2");
-    fader(ENV2_A, 1498, 1, "A");
-    fader(ENV2_D, 1558, 1, "D");
-    fader(ENV2_S, 1618, 1, "S");
-    fader(ENV2_R, 1678, 1, "R");
-    text("KEY FOLLOW", 1766, ROWS[1].legend, 14.0f);
-    slide(ENV_KEY_FOLLOW, -1, 1752, r2, 92, {"1+2", "ENV-2", "ENV-1", "OFF"});
+    header(1454, RIGHT, 1, "ENV-2");
+    ladder(1, 1491.0f - dim::slotW * 0.5f - dim::stub, 1710.0f + dim::slotW * 0.5f + dim::stub);
+    fader(ENV2_A, 1491, 1, "A", false);
+    fader(ENV2_D, 1564, 1, "D", false);
+    fader(ENV2_S, 1637, 1, "S", false);
+    fader(ENV2_R, 1710, 1, "R", false);
+    fourWay(slide(ENV_KEY_FOLLOW, -1, 1771, 1), "KEY FOLLOW", {"1+2", "ENV-2", "ENV-1", "OFF"});
 
     // ------------------------------------------------------------------- row 3 ---
-    header(330, 486, 2, "PORTAMENTO");
-    slide(PORTA_SW, -1, 366, r3, 54, {});
-    text("ON", 366, r3 - 40, 12.5f);
-    text("OFF", 366, r3 + 44, 12.5f);
-    knob(PORTA_TIME, -1, 438, r3, 46, "TIME");
+    // wider scales than rows 1-2, for the words; the parts an even gap apart, twice that between sections
+    header(CONTROLS, 800, 2, "VOICE");
+    knob(ASSIGN, -1, 521, 2, "ASSIGN", {"POLY1", "POLY2", "SOLO", "UNISON"}, nullptr, 150.0f);
+    twoWay(slide(PORTA_SW, -1, 635, 2), "", "ON", "OFF");
+    text("PORTAMENTO", (635.0f + 691.0f) * 0.5f, ROW[2] + NAME);
+    dots(knob(PORTA_TIME, -1, 691, 2, ""), POT);
+    dots(knob(BEND_RANGE, -1, 762, 2, "BEND RANGE"), POT);
 
-    header(494, 590, 2, "BENDER");
-    knob(BEND_RANGE, -1, 542, r3, 46, "RANGE");
+    header(807, 1239, 2, "ARPEGGIO");
+    knob(-1, perfParam(ARP), 883, 2, "MODE", {"OFF", "UP", "DOWN", "U&D", "RND"}, nullptr, 180.0f);
+    knob(-1, perfParam(ARP_RANGE), 1003, 2, "RANGE", {"1", "2", "3", "4"});
+    knob(-1, perfParam(ARP_RATE), 1115, 2, "RATE", {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"}, nullptr, 180.0f);
+    text("HOLD", 1213, r3 - TITLE);
+    mapKey(key(juce::Rectangle<float>(dim::keyW, dim::keyH).withCentre({1213.0f, r3}),
+               [this] { proc.setValue(perfParam(HOLD), proc.value(perfParam(HOLD)) ? 0 : 1); },
+               [this] { return proc.value(perfParam(HOLD)) != 0; }),
+           perfParam(HOLD));
 
-    header(598, 766, 2, "ASSIGN");
-    knob(ASSIGN, -1, 682, r3, 46, "", {"POLY1", "POLY2", "SOLO", "UNISON"});
+    header(1246, 1371, 2, "CLOCK");
+    dots(knob(-1, perfParam(TEMPO), 1286, 2, ""), POT);
+    namedLed("TEMPO", 1286, ROW[2] + NAME, [this] { return proc.beatLed.load() ? 1.0f : 0.0f; });
+    twoWay(slide(-1, perfParam(HOST_SYNC), 1345, 2), "SYNC", "HOST", "INT");
 
-    header(774, 1206, 2, "ARPEGGIO");
-    knob(-1, perfParam(ARP), 836, r3, 44, "", {"OFF", "UP", "DOWN", "U&D", "RND"});
-    knob(-1, perfParam(ARP_RANGE), 944, r3, 44, "", {"1", "2", "3", "4"});
-    knob(-1, perfParam(ARP_RATE), 1056, r3, 44, "", {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"});
-    mapKey(key(1160, r3 + 6, 44, 34, "HOLD", [this] { proc.setValue(perfParam(HOLD), proc.value(perfParam(HOLD)) ? 0 : 1); },
-        [this] { return proc.value(perfParam(HOLD)) != 0; }), perfParam(HOLD));
+    header(1378, 1603, 2, "CHORUS");
+    knob(-1, perfParam(CHORUS), 1454, 2, "MODE", {"OFF", "I", "II", "I+II", "CE-1"}, nullptr, 180.0f);
+    dots(knob(-1, perfParam(CE1_INTENSITY), 1565, 2, "INTENSITY"), POT);
 
-    header(1214, 1360, 2, "CLOCK");
-    knob(-1, perfParam(TEMPO), 1262, r3, 46, "TEMPO");
-    add<Led>([this] { return proc.beatLed.load() ? 1.0f : 0.0f; })->setBounds(1218, (int)ROWS[2].legend - 3, 14, 14);
-    slide(-1, perfParam(HOST_SYNC), 1330, r3, 54, {});
-    text("HOST", 1330, r3 - 40, 12.5f);
-    text("INT", 1330, r3 + 44, 12.5f);
-
-    header(1368, 1588, 2, "CHORUS");
-    knob(-1, perfParam(CHORUS), 1430, r3, 44, "", {"OFF", "I", "II", "I+II", "CE-1"});
-    knob(-1, perfParam(CE1_INTENSITY), 1534, r3, 46, "INTENSITY");
-
-    header(1596, 1840, 2, "DELAY");
-    knob(DELAY_LEVEL, -1, 1638, r3, 46, "LEVEL");
-    knob(DELAY_TIME, -1, 1718, r3, 46, "TIME");
-    knob(DELAY_FEEDBACK, -1, 1798, r3, 46, "FEEDBACK");
+    header(1610, RIGHT, 2, "DELAY");
+    dots(knob(DELAY_LEVEL, -1, 1649, 2, "LEVEL"), POT);
+    dots(knob(DELAY_TIME, -1, 1720, 2, "TIME"), POT);
+    dots(knob(DELAY_FEEDBACK, -1, 1790, 2, "FEEDBACK"), POT);
 
     // ------------------------------------------------------------------ the keys ---
-    rules.push_back({82, 700, 1840, 700});
-    for (float x : {692.0f, 1056.0f, 1560.0f})
-        rules.push_back({x, 700, x, 866});
-    text("PATCH NUMBER", 388, 712, 14.0f, 200.0f);
-    rules.push_back({170, 712, 296, 712});
-    rules.push_back({480, 712, 606, 712});
-    key(118, KEY_Y, 48, 40, "BANK -", [this] {
+    // four cells between two rules: VOLUME (its divider in the ribbons' gutter), PATCH NUMBER, the LCD module, PATCH PRESET
+    // and the part keys
+    art([](juce::Graphics &g) {
+        for (float y : {BLOCK_TOP, BLOCK_BOTTOM})
+            drawRule(g, {{LEFT, y}, {RIGHT, y}}, dim::frameRule);
+        for (float x : {236.5f, 698.0f, 1118.0f})
+            drawRule(g, {{x, BLOCK_TOP}, {x, BLOCK_BOTTOM}});
+    });
+    const auto face = [](float cx) { return juce::Rectangle<float>(dim::keyW, dim::keyH).withCentre({cx, KEYS + dim::keyH * 0.5f}); };
+    const auto soft = [](int i) { return juce::Rectangle<float>(dim::keyW, 16.0f).withCentre({740.0f + 56.0f * (float)i, SOFT + 8.0f}); };
+
+    const juce::Point<float> volume(162.0f, KEYS + dim::keyH * 0.5f);
+    namedLed("VOLUME", volume.x, GROUP, [this] { return proc.voicesNow.load() > 0 ? 1.0f : 0.0f; });
+    add<Volume>(*this, volume);
+    dots(volume, POT);
+
+    bracket(face(271).getX(), face(663).getRight(), GROUP, "PATCH NUMBER", true);
+    for (int k = 0; k < 8; k++) {
+        const float x = 271.0f + 56.0f * (float)k;
+        text(juce::String(k + 1), x, NUMBER);
+        stepKeys(key(face(x), nullptr, [this, k] {
+            if (seqMode)
+                return stepLit(k);
+            return proc.partProgram(proc.editPart.load()) == bank * 8 + k;
+        }), k, [this, k] { patchKey(k); }, nullptr);
+    }
+
+    const auto bezel = juce::Rectangle<float>(712.0f, GROUP, 392.0f, KEYS + dim::keyH - GROUP);
+    art([bezel](juce::Graphics &g) { drawLcdWindow(g, bezel); });
+    lcd = add<Lcd>(*this, bezel);
+    const char *const SOFT_KEYS[7] = {"BANK \xe2\x88\x92", "BANK +", "PREV", "NEXT", "WRITE", "IMPORT", "MENU"};
+    for (int i = 0; i < 7; i++)
+        text(juce::CharPointer_UTF8(SOFT_KEYS[i]), soft(i).getCentreX(), HINT);
+    key(soft(0), [this] {
         if (seqMode) {
             proc.setValue(perfParam(SEQ_PATTERN), (proc.value(perfParam(SEQ_PATTERN)) + NPATTERN - 1) % NPATTERN);
             return;
@@ -924,13 +1123,7 @@ void Panel::build()
         bank = (bank + banks - 1) % banks;
         message("BANK " + juce::String(bank + 1));
     }, nullptr);
-    for (int k = 0; k < 8; k++)
-        stepKeys(key(178 + 60.0f * (float)k, KEY_Y, 48, 40, juce::String(k + 1), nullptr, [this, k] {
-            if (seqMode)
-                return stepLit(k);
-            return proc.partProgram(proc.editPart.load()) == bank * 8 + k;
-        }), k, [this, k] { patchKey(k); }, nullptr);
-    key(658, KEY_Y, 48, 40, "BANK +", [this] {
+    key(soft(1), [this] {
         if (seqMode) {
             proc.setValue(perfParam(SEQ_PATTERN), (proc.value(perfParam(SEQ_PATTERN)) + 1) % NPATTERN);
             return;
@@ -939,21 +1132,19 @@ void Panel::build()
         bank = (bank + 1) % banks;
         message("BANK " + juce::String(bank + 1));
     }, nullptr);
-    key(298, SMALL_Y, 44, 26, "WRITE", [this] { writeDialog(); }, nullptr);
-    key(388, SMALL_Y, 44, 26, "IMPORT", [this] { importPatches(); }, nullptr);
-    key(478, SMALL_Y, 44, 26, "MENU", [this] { setupMenu(lcd->getScreenBounds()); }, nullptr);
-
-    lcd = add<Lcd>(*this);
-    lcd->setBounds(700, 716, 352, 80);
-    auto *prev = (Key *)key(826, SMALL_Y, 44, 26, "PREV", [this] { stepPatch(-1); }, nullptr);
-    auto *next = (Key *)key(926, SMALL_Y, 44, 26, "NEXT", [this] { stepPatch(1); }, nullptr);
+    auto *prev = (Key *)key(soft(2), [this] { stepPatch(-1); }, nullptr);
+    auto *next = (Key *)key(soft(3), [this] { stepPatch(1); }, nullptr);
     prev->repeats = next->repeats = true;
+    key(soft(4), [this] { writeDialog(); }, nullptr);
+    key(soft(5), [this] { importPatches(); }, nullptr);
+    key(soft(6), [this] { setupMenu(lcd->getScreenBounds()); }, nullptr);
 
-    text("PATCH PRESET", 1308, 712, 14.0f, 200.0f);
-    rules.push_back({1090, 712, 1216, 712});
-    rules.push_back({1400, 712, 1526, 712});
-    for (int k = 0; k < 8; k++)
-        stepKeys(key(1098 + 60.0f * (float)k, KEY_Y, 48, 40, juce::String(k + 1), nullptr, [this, k] {
+    bracket(face(1146).getX(), face(1538).getRight(), GROUP, "PATCH PRESET", true);
+    bracket(face(1146).getX(), face(1538).getRight(), HINT, "HOLD TO STORE", false);
+    for (int k = 0; k < 8; k++) {
+        const float x = 1146.0f + 56.0f * (float)k;
+        text(juce::String(k + 1), x, NUMBER);
+        stepKeys(key(face(x), nullptr, [this, k] {
             if (seqMode)
                 return stepLit(8 + k);
             return lastPreset == k;
@@ -965,9 +1156,11 @@ void Panel::build()
             bank = proc.partProgram(proc.editPart.load()) / 8;
             message("PATCH PRESET " + juce::String(k + 1));
         });
-    text("HOLD A PRESET KEY TO STORE", 1308, SMALL_Y + 4.0f, 11.0f, 300.0f, col::dim);
+    }
 
-    key(1604, KEY_Y, 48, 40, "UPPER/LOWER", [this] {
+    text("UPPER/", 1637, NUMBER - PITCH);
+    text("LOWER", 1637, NUMBER);
+    key(face(1637), [this] {
         if (proc.value(perfParam(KEY_MODE)) == KM_WHOLE) {
             message("LOWER: DUAL OR SPLIT");
             return;
@@ -976,7 +1169,8 @@ void Panel::build()
         bank = proc.partProgram(proc.editPart.load()) / 8;
         message(proc.editPart.load() == UPPER ? "UPPER PART" : "LOWER PART");
     }, [this] { return proc.editPart.load() == LOWER; });
-    mapKey(key(1664, KEY_Y, 48, 40, "DUAL", [this] {
+    text("DUAL", 1693, NUMBER);
+    mapKey(key(face(1693), [this] {
         const int mode = (proc.value(perfParam(KEY_MODE)) + 1) % NKEYMODE;
         proc.setValue(perfParam(KEY_MODE), mode);
         if (mode == KM_WHOLE)
@@ -987,61 +1181,27 @@ void Panel::build()
             said << juce::MidiMessage::getMidiNoteName(proc.value(perfParam(SPLIT_POINT)), true, true, 4);
         message(said);
     }, [this] { return proc.value(perfParam(KEY_MODE)) != KM_WHOLE; }), perfParam(KEY_MODE));
-    key(1724, KEY_Y, 48, 40, "SEQ", [this] {
+    text("SEQ", 1749, NUMBER);
+    key(face(1749), [this] {
         seqMode = !seqMode;
         message(seqMode ? "SEQ: KEYS ARE STEPS" : "SEQ OFF");
     }, [this] { return seqMode; });
-    mapKey(key(1784, KEY_Y, 48, 40, "PLAY", [this] { proc.setValue(perfParam(SEQ_PLAY), proc.value(perfParam(SEQ_PLAY)) ? 0 : 1); },
-        [this] { return proc.value(perfParam(SEQ_PLAY)) != 0; }), perfParam(SEQ_PLAY));
-    text("VOLUME", 1700, SMALL_Y + 4.0f, 13.0f, 100.0f, col::legend, juce::Justification::centredRight);
-    add<Volume>(*this)->setBounds(juce::Rectangle<float>(52.0f, 52.0f).withCentre({1788.0f, SMALL_Y - 2.0f}).expanded(52.0f * PAD / (1.0f - 2.0f * PAD)).toNearestInt());
+    text("PLAY", 1805, NUMBER);
+    mapKey(key(face(1805), [this] { proc.setValue(perfParam(SEQ_PLAY), proc.value(perfParam(SEQ_PLAY)) ? 0 : 1); },
+               [this] { return proc.value(perfParam(SEQ_PLAY)) != 0; }),
+           perfParam(SEQ_PLAY));
 }
 
 // ------------------------------------------------------------------------------- painting ---
-void Panel::paintBackground(juce::Graphics &g, float sc)
+void Panel::paintBackground(juce::Graphics &g)
 {
-    const float ear = 58.0f;
-    drawFace(g, {ear, 0.0f, (float)W - 2.0f * ear, (float)H}, sc);
-    drawRackEar(g, {0.0f, 0.0f, ear, (float)H});
-    drawRackEar(g, {(float)W - ear, 0.0f, ear, (float)H});
-    drawLogo(g, {1440.0f, 24.0f, 398.0f, 40.0f});
-    drawLegend(g, "POLYPHONIC SYNTHESIZER", {92.0f, 30.0f, 400.0f, 30.0f}, 15.0f, juce::Justification::centredLeft, col::dim);
-    drawRule(g, {330.0f, 78.0f, 1840.0f, 78.0f}, 1.6f);
-    for (auto &h : headers)
-        drawHeader(g, h.first, h.second);
-    for (auto &s : slots)
-        drawSliderSlot(g, s);
-    for (auto &r : rules)
-        drawRule(g, r);
-    g.setColour(col::legend);
-    for (auto &d : dots)
-        g.fillEllipse(d);
-    for (auto &ic : icons) {
-        if (ic.shape >= 100) {                    // ENV-1 POLARITY icons: 100 upright, 101 inverted
-            juce::Path p;
-            const auto r = ic.r;
-            const auto at = [&r, up = ic.shape == 100](float x, float y) {
-                return juce::Point<float>(r.getX() + x * r.getWidth(), up ? r.getBottom() - y * r.getHeight() : r.getY() + y * r.getHeight());
-            };
-            p.startNewSubPath(at(0.0f, 0.0f));
-            p.lineTo(at(0.18f, 1.0f));
-            p.lineTo(at(0.42f, 0.55f));
-            p.lineTo(at(0.76f, 0.55f));
-            p.lineTo(at(1.0f, 0.0f));
-            g.strokePath(p, juce::PathStrokeType(1.6f));
-            continue;
-        }
-        drawWaveIcon(g, ic.r, ic.shape, 1.5f);
-    }
-    // An arc marks VCO-2's LOW FREQ positions.
-    juce::Path arc;
-    arc.addCentredArc(1618.0f, ROWS[0].knob, 58.0f, 58.0f, 0.0f, knobAngle(0.5f) + 0.12f, knobAngle(1.0f) + 0.2f, true);
-    g.strokePath(arc, juce::PathStrokeType(1.2f));
-    juce::Path range;                             // VCO-2 RANGE is continuous; the arc copies the JP-08's
-    range.addCentredArc(1412.0f, ROWS[0].knob, 42.0f, 42.0f, 0.0f, knobAngle(0.0f), knobAngle(1.0f), true);
-    g.strokePath(range, juce::PathStrokeType(1.2f));
-    for (auto &t : texts)
-        drawLegend(g, t.s, t.r, t.size, t.j, t.c);
+    const juce::Rectangle<float> face(EAR, 0.0f, (float)W - 2.0f * EAR, (float)H);
+    drawFace(g, face);
+    drawRackEar(g, {0.0f, 0.0f, EAR, (float)H}, true);
+    drawRackEar(g, {face.getRight(), 0.0f, EAR, (float)H}, false);
+    for (auto &a : arts)
+        a(g);
+    drawLight(g, face);
 }
 
 void Panel::paint(juce::Graphics &g)
@@ -1052,7 +1212,7 @@ void Panel::paint(juce::Graphics &g)
         background = juce::Image(juce::Image::RGB, juce::jmax(1, (int)std::ceil(W * sc)), juce::jmax(1, (int)std::ceil(H * sc)), true);
         juce::Graphics bg(background);
         bg.addTransform(juce::AffineTransform::scale(sc));
-        paintBackground(bg, sc);
+        paintBackground(bg);
     }
     g.drawImage(background, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
 }
@@ -1091,6 +1251,7 @@ void Panel::timerCallback()
 Am08Editor::Am08Editor(Am08Processor &p) : AudioProcessorEditor(&p), proc(p), panel(p)
 {
     addAndMakeVisible(panel);
+    setLookAndFeel(&panel.getLookAndFeel());     // the panel's look for the window's corner resizer
     panel.setBounds(0, 0, Am08Panel::W, Am08Panel::H);
     const double W = Am08Panel::W, H = Am08Panel::H;
     // The window fits the screen: 1440 wide (0.75) at first, then its last size (from FAKE5).
@@ -1106,6 +1267,8 @@ Am08Editor::Am08Editor(Am08Processor &p) : AudioProcessorEditor(&p), proc(p), pa
     sized = true;
     setSize((int)std::lround(W * s), (int)std::lround(H * s));
 }
+
+Am08Editor::~Am08Editor() { setLookAndFeel(nullptr); }
 
 void Am08Editor::resized()
 {

@@ -59,10 +59,9 @@ juce_add_plugin(OpenAm08
     MICROPHONE_PERMISSION_ENABLED FALSE)
 
 juce_add_binary_data(OpenAm08Data SOURCES
-    fonts/FiraSans-SemiBold.ttf
-    fonts/FiraSans-Bold.ttf
-    fonts/FiraSans-ExtraBold.ttf
-    fonts/AnonymousPro-Bold.ttf)
+    fonts/ArchivoCondensed-Bold.ttf
+    fonts/ArchivoSemiCondensed-Bold.ttf
+    fonts/Michroma-Regular.ttf)
 
 set(OPENAM08_SOURCES
     src/PluginProcessor.cpp

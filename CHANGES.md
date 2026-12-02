@@ -3,6 +3,13 @@
 The newest first. To release a new version: raise the number in VERSION, put its notes here under
 "## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
+## 0.2.0
+A new panel, at 1920 x 800: the JP-08's twin orange stripes and dark title boxes, lit amber fader caps, aluminium knob
+tops, translucent keys that light orange, and type in Archivo and Michroma (SIL OFL) in place of Fira Sans. Row 3 puts
+ASSIGN, PORTAMENTO and BEND RANGE under VOICE and names every knob. BANK - / BANK +, PREV, NEXT, WRITE, IMPORT and MENU
+are in one row under the LCD, and the LCD's dots glow behind its glass. New LEDs: RATE follows the LFO, and VOLUME is
+lit while a voice sounds.
+
 ## 0.1.0
 First version, from FAKE5 (swtdr34mz): the JP-08's voice, its two parts in WHOLE, DUAL and SPLIT, POLY1, POLY2, SOLO
 and UNISON, an arpeggio and the JP-08's 16-step sequencer, a JUNO-106 and CE-1 chorus and the JP-08's delay, on a rack
