@@ -1,15 +1,22 @@
 # OpenAM-08
 
 A polysynth in the spirit of the Roland JP-08, the Boutique Jupiter-8, mounted on a rack front with a backlit LCD. It
-loads the JP-08's own backup files (.PRM) and comes with 64 patches, 8 patch presets and 16 sequencer patterns. VST3,
-AU and a standalone app on the Mac; VST3 and the app on Windows; VST3, LV2 and the app on Linux.
+loads the JP-08's own backup files (.PRM) and comes with 64 patches, 8 patch presets and 16 sequencer patterns.
+
+![OpenAM-08 editor](docs/screenshots/preview.png)
+
+[Download the latest release](https://github.com/alanmarcero/OpenAM08/releases/latest) · [Install with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager/releases/latest)
+
+## Beta
+
+All of these plugins are in beta. The macOS and Linux builds are not up to date, so the Windows build is the one to use for now. A plugin can change dramatically from one release to the next, but the goal is for each one to keep getting better.
 
 Unofficial: not made, endorsed or supported by Roland. Built on [FAKE5](https://github.com/swtdr34mz-afk/FAKE5) by
 swtdr34mz (its band-limited oscillator, oversampling, patch folder and build pipeline). The JP-08's knob curves,
 envelope times, cutoff range and VCA curve come from its firmware's tables as decoded in
 [enorrmann/roland-plugout-reveng](https://github.com/enorrmann/roland-plugout-reveng) (MIT).
 
-![OpenAM-08](docs/panel.png)
+[See the illuminated panel capture and snapshot instructions.](docs/SCREENSHOTS.md)
 
 ## What it has
 
@@ -58,7 +65,7 @@ JUCE 8.0.9 comes from GitHub (or `-DOPENAM08_JUCE_DIR=/path/to/JUCE`).
 
 - Engine tests (no JUCE): `cmake -S tests -B build-tests && cmake --build build-tests && build-tests/engine_tests`
 - The panel as a picture, and the plugin driven as a host would: `-DOPENAM08_SNAPSHOT=ON`, then
-  `build/OpenAm08Shot_artefacts/Release/OpenAm08Shot docs/panel.png 1 [program] [lit] [x y w h]`
+  `build/OpenAm08Shot_artefacts/Release/OpenAm08Shot docs/screenshots/preview.png 1 [program] [lit] [x y w h]`
 
 ## Licence
 

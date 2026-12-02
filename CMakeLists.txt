@@ -16,7 +16,7 @@ endif()
 # the version: the release's own number (VERSION), also the one the DAW shows in the plugin's info
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PLUGIN_VERSION LIMIT_COUNT 1)
 string(STRIP "${PLUGIN_VERSION}" PLUGIN_VERSION)
-project(OpenAM01 VERSION ${PLUGIN_VERSION} LANGUAGES C CXX)
+project(OpenAM08 VERSION ${PLUGIN_VERSION} LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -44,7 +44,7 @@ juce_add_plugin(OpenAm08
     PRODUCT_NAME "OpenAM-08"
     COMPANY_NAME "Alan Marcero"
     BUNDLE_ID "com.alanmarcero.openam08"
-    LV2URI "https://github.com/alanmarcero/OpenAM-08"
+    LV2URI "https://github.com/alanmarcero/OpenAM08"
     PLUGIN_MANUFACTURER_CODE Amrc
     PLUGIN_CODE Oam8
     FORMATS ${OPENAM08_FORMATS}

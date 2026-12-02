@@ -1,7 +1,7 @@
 # OpenAM-08 – changes
 
-The newest first. To release a new version: raise the number in VERSION and put its notes here under
-"## <the new number>". After the merge into main the release is made by itself (auto-release.yml).
+The newest first. To release a new version: raise the number in VERSION, put its notes here under
+"## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
 ## 0.1.0
 First version, from FAKE5 (swtdr34mz): the JP-08's voice, its two parts in WHOLE, DUAL and SPLIT, POLY1, POLY2, SOLO
