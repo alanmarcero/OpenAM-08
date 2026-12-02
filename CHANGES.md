@@ -3,6 +3,11 @@
 The newest first. To release a new version: raise the number in VERSION, put its notes here under
 "## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
+## 0.2.1
+- LCD: allow 1-pixel dots so the text stays inside the glass below 62% scale, and center both dot-matrix lines vertically at 1x and 2x.
+- Faders: increase Shift-drag precision from 4x to 9x so fine drags move less than one step per pixel at 0.75 scale.
+- RATE LED: stop its glow area from blocking clicks at the top of the RATE fader slot, glow steadily from RATE 192 (10 Hz) up, and stay dark while DELAY TIME holds the LFO at 0.
+
 ## 0.2.0
 A new panel, at 1920 x 800: the JP-08's twin orange stripes and dark title boxes, lit amber fader caps, aluminium knob
 tops, translucent keys that light orange, and type in Archivo and Michroma (SIL OFL) in place of Fira Sans. Row 3 puts
