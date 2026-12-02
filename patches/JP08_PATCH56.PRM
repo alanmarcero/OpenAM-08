@@ -10,7 +10,7 @@ OSC1 CROSS MOD  (0);
 OSC1 RANGE      (3);
 OSC1 WAVE       (2);
 OSC2 SYNC       (0);
-OSC2 RANGE      (122);
+OSC2 RANGE      (202);
 OSC2 TUNE       (128);
 OSC2 WAVE       (1);
 MIX BALANCE     (128);

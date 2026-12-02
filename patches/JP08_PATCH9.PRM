@@ -11,7 +11,7 @@ OSC1 RANGE      (2);
 OSC1 WAVE       (2);
 OSC2 SYNC       (0);
 OSC2 RANGE      (167);
-OSC2 TUNE       (192);
+OSC2 TUNE       (142);
 OSC2 WAVE       (1);
 MIX BALANCE     (73);
 HPF             (0);

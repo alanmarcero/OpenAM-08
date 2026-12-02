@@ -3,6 +3,9 @@
 The newest first. To release a new version: raise the number in VERSION, put its notes here under
 "## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
+## 0.3.1
+- Factory presets: tune off-frequency patches in `patches/` and `dsp/FactoryData.inc` so all 64 factory patches play exact concert pitch (or exact fifth above root). Fixed wrong `OSC2 RANGE` intervals on `1-1` (-11 st -> -12 st), `7-8` (-7 st -> +7 st), and `8-2` (+2 st -> 0 st), centered 5 solo-VCO-2 patches to 0 cents, and tightened heavy two-oscillator detuning on 31 patches to ~6.6 cents (paired with the exponential cross-modulation mean-frequency compensation in `Engine.cpp` so `1-1` and `6-5` stay on concert pitch).
+
 ## 0.3.0
 - Unison: add a dedicated UNISON section on row 3 with variable voice count (2–24 voices, default 4), live detune (0–50 ct half-spread), POLY unison mode (chords with full unison stacks, HOLD/sustain, DUAL/SPLIT support, and whole-note group stealing), and stereo pan spread (0–100%, alternating constant-power L/R, mono-identical at 0%) with RMS gain compensation.
 - LCD: show the active UNISON readout (`MONO`/`POLY`, voices, detune, spread) at rest when ASSIGN is UNISON, and show parameter values when UNISON controls are adjusted.
