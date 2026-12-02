@@ -133,7 +133,8 @@ public:
 private:
     void drag(const juce::MouseEvent &e, float dy) override
     {
-        set(startV + (int)std::lround(dy / (TRAVEL * (e.mods.isShiftDown() ? 4.0f : 1.0f)) * (float)(def().hi - def().lo)));
+        // With shift, one pixel of drag moves less than one step in the 0.75 window.
+        set(startV + (int)std::lround(dy / (TRAVEL * (e.mods.isShiftDown() ? 9.0f : 1.0f)) * (float)(def().hi - def().lo)));
     }
 };
 
@@ -380,6 +381,9 @@ public:
     Led(juce::Point<float> centre, std::function<float()> l) : c(centre), level(std::move(l))
     {
         setBounds(juce::Rectangle<float>(2.0f * dim::ledGlow, 2.0f * dim::ledGlow).withCentre(c).getSmallestIntegerContainer());
+
+        // The glow box overlaps the RATE fader's slot.
+        setInterceptsMouseClicks(false, false);
     }
     void paint(juce::Graphics &g) override
     {
@@ -923,7 +927,16 @@ void Panel::build()
     // ------------------------------------------------------------------- row 1 ---
     header(CONTROLS, 698, 0, "LFO");
     fader(LFO_RATE, 460, 0, "");
-    namedLed("RATE", 460, ROW[0] + NAME, [this] { return juce::jmax(0.0f, proc.lfoNow[proc.editPart.load()].load()); });
+    // From RATE 192 (10 Hz), the 30 Hz poll cannot show the blink. DELAY TIME holds the LFO at 0.
+    namedLed("RATE", 460, ROW[0] + NAME, [this] {
+        const int part = proc.editPart.load();
+        const float lfo = proc.lfoNow[part].load();
+        if (proc.value(partParam(part, LFO_RATE)) < 192)
+            return juce::jmax(0.0f, lfo);
+        if (juce::approximatelyEqual(lfo, 0.0f))
+            return 0.0f;
+        return 0.5f;
+    });
     fader(LFO_DELAY, 533, 0, "DELAY TIME");
     knob(LFO_WAVE, -1, 630, 0, "", {"", "", "", "", "RND", ""}, LFO_ICONS);
 

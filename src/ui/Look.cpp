@@ -688,10 +688,10 @@ void drawDotMatrix(Graphics &g, Rectangle<float> r, const StringArray &lines, in
      * origin in whole pixels, so every dot comes out the same */
     const int cell = lcdfont::COLS + 1, dotCols = cols * cell - 1, dotRows = lines.size() * lcdfont::ROWS;
     const float sc = pixelScale(g), tall = (float)dotRows + 1.5f * (float)(lines.size() - 1);
-    const int px = jmax(2, (int)std::floor(jmin(r.getWidth() / (float)dotCols, r.getHeight() / tall) * sc + 0.01f));
-    const float pitch = (float)px / sc, dot = (float)(px - jmax(1, roundToInt((float)px * 0.17f))) / sc;
+    const int px = jmax(1, (int)std::floor(jmin(r.getWidth() / (float)dotCols, r.getHeight() / tall) * sc + 0.01f));
+    const float pitch = (float)px / sc, dot = (float)jmax(1, px - jmax(1, roundToInt((float)px * 0.17f))) / sc;
     const float lineGap = (float)roundToInt((float)px * 1.5f) / sc;
-    const float width = pitch * (float)(dotCols - 1) + dot, height = pitch * (float)(dotRows - lines.size()) + dot + lineGap * (float)(lines.size() - 1);
+    const float width = pitch * (float)(dotCols - 1) + dot, height = pitch * (float)(dotRows - lines.size()) + dot * (float)lines.size() + lineGap * (float)(lines.size() - 1);
     const float x0 = snap(r.getCentreX() - width * 0.5f, sc), y0 = snap(r.getCentreY() - height * 0.5f, sc);
 
     std::vector<const uint8_t *> glyphs;
