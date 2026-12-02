@@ -12,7 +12,7 @@ const float *blepTables()
     /* PROPHET 67's: a Kaiser-windowed sinc (cutoff 0.9 of Nyquist, beta 8) over 16 samples, integrated once (the
      * band-limited step) and its residual once more (the ramp's), 1024 points a sample. Made once, shared */
     static const std::vector<float> t = [] {
-        const size_t H = BL_H, OS = BL_OS, N = BL_N, SPAN = 2 * H * OS;
+        constexpr size_t H = BL_H, OS = BL_OS, N = BL_N, SPAN = 2 * H * OS;
         const double fc = 0.9, beta = 8.0, pi = 3.14159265358979323846;
         auto i0 = [](double x) {
             double s = 1, term = 1;
@@ -22,7 +22,7 @@ const float *blepTables()
             }
             return s;
         };
-        const auto at = [](size_t i) { return -(double)H + (double)i / (double)OS; };
+        const auto at = [=](size_t i) { return -(double)H + (double)i / (double)OS; };
         std::vector<double> h(N), B(N), R(N);
         for (size_t i = 0; i < N; i++) {
             const double x = at(i), r = x / (double)H;
