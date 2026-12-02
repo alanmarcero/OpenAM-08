@@ -11,8 +11,7 @@ loads the JP-08's own backup files (.PRM) and comes with 64 patches, 8 patch pre
 
 All of these plugins are in beta. The macOS and Linux builds are not up to date, so the Windows build is the one to use for now. A plugin can change dramatically from one release to the next, but the goal is for each one to keep getting better.
 
-Unofficial: not made, endorsed or supported by Roland. Built on [FAKE5](https://github.com/swtdr34mz-afk/FAKE5) by
-swtdr34mz (its band-limited oscillator, oversampling, patch folder and build pipeline). The JP-08's knob curves,
+Unofficial: not made, endorsed or supported by Roland. The JP-08's knob curves,
 envelope times, cutoff range and VCA curve come from its firmware's tables as decoded in
 [enorrmann/roland-plugout-reveng](https://github.com/enorrmann/roland-plugout-reveng) (MIT).
 
