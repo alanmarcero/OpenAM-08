@@ -665,21 +665,24 @@ void Panel::writeDialog()
     pfio::addButtons(*w);
     pdlg::showInside(*this, w);
     dialog = w;
-    w->enterModalState(true, juce::ModalCallbackFunction::create([this, w](int r) {
+    juce::Component::SafePointer<Panel> self(this);
+    w->enterModalState(true, juce::ModalCallbackFunction::create([self, w](int r) {
+                           if (self == nullptr)
+                               return;
                            if (r == pfio::OPEN)
-                               pfio::open(proc.patchFolder());
+                               pfio::open(self->proc.patchFolder());
                            if (r == pfio::IMPORT)
-                               juce::MessageManager::callAsync([sp = juce::Component::SafePointer<Panel>(this)] {
-                                   if (sp != nullptr)
-                                       sp->importPatches();
+                               juce::MessageManager::callAsync([self] {
+                                   if (self != nullptr)
+                                       self->importPatches();
                                });
                            if (r != 1)
                                return;
-                           const int at = pdlg::checked(proc.writeProgram(w->getTextEditorContents("name")), *this);
+                           const int at = pdlg::checked(self->proc.writeProgram(w->getTextEditorContents("name")), *self);
                            if (at < 0)
                                return;
-                           bank = at / 8;
-                           message("WRITTEN");
+                           self->bank = at / 8;
+                           self->message("WRITTEN");
                        }),
                        true);
 }
