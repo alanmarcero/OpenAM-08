@@ -3,6 +3,10 @@
 The newest first. To release a new version: raise the number in VERSION, put its notes here under
 "## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
+## 0.3.0
+- Unison: add a dedicated UNISON section on row 3 with variable voice count (2–24 voices, default 4), live detune (0–50 ct half-spread), POLY unison mode (chords with full unison stacks, HOLD/sustain, DUAL/SPLIT support, and whole-note group stealing), and stereo pan spread (0–100%, alternating constant-power L/R, mono-identical at 0%) with RMS gain compensation.
+- LCD: show the active UNISON readout (`MONO`/`POLY`, voices, detune, spread) at rest when ASSIGN is UNISON, and show parameter values when UNISON controls are adjusted.
+
 ## 0.2.1
 - LCD: allow 1-pixel dots so the text stays inside the glass below 62% scale, and center both dot-matrix lines vertically at 1x and 2x.
 - Faders: increase Shift-drag precision from 4x to 9x so fine drags move less than one step per pixel at 0.75 scale.

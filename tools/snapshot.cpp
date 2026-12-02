@@ -82,7 +82,7 @@ int main(int argc, char **argv)
         m.addEvent(juce::MidiMessage::programChange(1, 47), 0);   // 6-8: UNISON
         m.addEvent(juce::MidiMessage::noteOn(1, 48, (juce::uint8)100), 1);
         block(m);
-        check(proc.voicesNow.load() == 24, "a program change plays at once (6-8, UNISON: every voice on one key)");
+        check(proc.voicesNow.load() == 4, "a program change plays at once (6-8, UNISON: default 4 voices on one key)");
         juce::MessageManager::getInstance()->runDispatchLoopUntil(200);
         check(proc.getCurrentProgram() == 47 && proc.programName(am::UPPER) == "6-8", "the host's program follows the program change");
         juce::MidiBuffer off;
@@ -140,6 +140,7 @@ int main(int argc, char **argv)
             // Cache the slow background first; a touched control leaves the LCD soon.
             ed->createComponentSnapshot(ed->getLocalBounds());
             proc.setValue(am::perfParam(am::KEY_MODE), am::KM_DUAL);
+            proc.setValue(am::perfParam(am::UNISON_POLY), 1);
             proc.setValue(am::perfParam(am::HOLD), 1);
             proc.setValue(am::perfParam(am::ARP), am::ARP_UP);
             proc.setValue(am::perfParam(am::CHORUS), am::CH_JUNO1);

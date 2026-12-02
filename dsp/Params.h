@@ -42,6 +42,7 @@ enum PatchParam {
 enum PerfParam {
     KEY_MODE, SPLIT_POINT, ARP, ARP_RANGE, ARP_RATE, TEMPO, HOST_SYNC, SEQ_PLAY, SEQ_PATTERN, SEQ_SHUFFLE,
     SEQ_ORDER, SEQ_OFF_STEP, HOLD, CHORUS, CE1_INTENSITY, OCTAVE, TRANSPOSE, MASTER_TUNE, VOICES, QUALITY,
+    UNISON_VOICES, UNISON_DETUNE, UNISON_POLY, UNISON_SPREAD,
     NPERF
 };
 enum Part { UPPER, LOWER, NPART };
@@ -50,7 +51,7 @@ constexpr int NPARAM = NPARTPATCH + (int)NPERF;
 constexpr int partParam(int part, int p) { return part * (int)NPATCH + p; }
 constexpr int perfParam(int q) { return NPARTPATCH + q; }
 
-enum Kind : uint8_t { K_NUM, K_CHOICE, K_SIGNED, K_BPM, K_NOTE, K_HZ, K_RANGE2, K_TUNE2, K_INDEX };
+enum Kind : uint8_t { K_NUM, K_CHOICE, K_SIGNED, K_BPM, K_NOTE, K_HZ, K_RANGE2, K_TUNE2, K_INDEX, K_CT, K_PCT };
 
 struct ParamDef {
     const char *id;     // the host ID after "u_" or "l_"; keep it stable for saved projects

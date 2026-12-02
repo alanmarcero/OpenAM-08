@@ -32,6 +32,7 @@ static const char *const SEQORDER[NSEQORDER] = {"NORMAL", "EVEN/ODD REV", "ODD O
 static const char *const OFFSTEP[] = {"REST", "SKIP"};
 static const char *const CHORUSES[NCHORUS] = {"OFF", "JUNO I", "JUNO II", "JUNO I+II", "CE-1"};
 static const char *const QUALITIES[] = {"ECO", "HIGH"};
+static const char *const UNISON_MODES[] = {"MONO", "POLY"};
 static const char *const VOICE_COUNTS[NVOICES] = {"4 VOICES", "8 VOICES", "12 VOICES", "16 VOICES", "20 VOICES", "24 VOICES"};
 
 #define N(id, name, prm, def) {id, name, prm, 0, 255, def, K_NUM, nullptr}
@@ -105,6 +106,10 @@ const ParamDef PERF_PARAMS[NPERF] = {
     {"master_tune", "Master Tune", nullptr, 433, 448, 440, K_HZ, nullptr},
     C("voices", "Voices", nullptr, NVOICES, NVOICES - 1, VOICE_COUNTS),
     C("quality", "Quality", nullptr, 2, 1, QUALITIES),
+    {"unison_voices", "Unison Voices", nullptr, 2, 24, 4, K_NUM, nullptr},
+    {"unison_detune", "Unison Detune", nullptr, 0, 50, 8, K_CT, nullptr},
+    C("unison_poly", "Unison Mode", nullptr, 2, 0, UNISON_MODES),
+    {"unison_spread", "Unison Spread", nullptr, 0, 100, 0, K_PCT, nullptr},
 };
 
 const ParamDef &paramDef(int p)
@@ -145,6 +150,8 @@ void paramText(int p, int v, char *out, int n)
     case K_NOTE: std::snprintf(out, len, "%s%d", NOTES[v % 12], v / 12 - 1); return;
     case K_HZ: std::snprintf(out, len, "%d HZ", v); return;
     case K_INDEX: std::snprintf(out, len, "%d", v + 1); return;
+    case K_CT: std::snprintf(out, len, "%d CT", v); return;
+    case K_PCT: std::snprintf(out, len, "%d%%", v); return;
     case K_TUNE2: std::snprintf(out, len, "%+d CENT", (int)((float)(v - 128) * 60.0f / 127.5f)); return;
     case K_RANGE2: {
         const int s = osc2Semitones(v), oct = (s + 36 + 6) / 12;   // the nearest footage; 0 is 64'

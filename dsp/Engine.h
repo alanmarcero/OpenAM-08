@@ -13,7 +13,7 @@
 
 namespace am
 {
-constexpr int MAXV = 24, CH = 16, NKEYS = 32;
+constexpr int MAXV = 24, VOICE_POOL = 192, CH = 16, NKEYS = 32;
 
 class Engine
 {
@@ -49,13 +49,14 @@ public:
 private:
     enum { ES_IDLE, ES_ATT, ES_DEC, ES_REL };
     // Per-chunk values that a voice ramps across the chunk.
-    enum { SM_INC1, SM_INC2, SM_G1, SM_G2, SM_U, SM_K, SM_HPF, SM_PWM, SM_LEVEL, NSM };
+    enum { SM_INC1, SM_INC2, SM_G1, SM_G2, SM_U, SM_K, SM_HPF, SM_PWM, SM_LEVEL, SM_PANL, SM_PANR, NSM };
     struct Voice {
         int part = UPPER, key = -1, note = -1;       // key: a MIDI key, K_LINE or K_STACK; -1 when free
         bool gate = false, used = false;
         float vel = 1.0f;
         float pitch = 60.0f, target = 60.0f, glide = 0.0f;
-        float det = 0.0f;                            // UNISON detune in cents
+        int uniIdx = 0, uniCount = 1;                // position in a UNISON stack (uniCount == 1 otherwise)
+        uint32_t groupId = 0;                        // shared by all voices of one poly-unison note
         Osc o1, o2;
         float o2now = 0.0f;                          // VCO-2's last value, for CROSS MOD
         float env1 = 0.0f, env2 = 0.0f;
@@ -65,7 +66,9 @@ private:
         float sm[NSM] = {};
         bool smInit = false;
         float fade = 1.0f;                           // voice steal: fade out, then start pendNote
-        int pendNote = -1, pendKey = -1, pendVel = 0;
+        int pendNote = -1, pendKey = -1, pendVel = 0, pendPart = UPPER;
+        int pendUniIdx = 0, pendUniCount = 1;
+        uint32_t pendGroupId = 0;
         bool pendGlide = false;
         float drift = 0.0f, driftTo = 0.0f, own = 0.0f;
         int driftN = 0;
@@ -86,17 +89,18 @@ private:
     };
 
     int16_t P[NPARAM] = {};
-    Voice V[MAXV];
+    Voice V[VOICE_POOL];
     PartState parts[NPART];
     Pattern pats[NPATTERN];
     float sr = 44100.0f;
     const float *tab = nullptr;
-    uint32_t ageN = 0, rnd = 0x9E3779B9u;
+    uint32_t ageN = 0, groupSeq = 0, rnd = 0x9E3779B9u;
     float bendV = 0.0f, modV = 0.0f, bendS = 0.0f, modS = 0.0f;
     bool susOn = false;
     bool hostPlaying = false;
     double hostPpq = 0.0, hostBpm = 120.0;
-    float outL[CH] = {}, outR[CH] = {}, partOut[NPART][CH] = {}, dry[CH] = {}, send[CH] = {};
+    float outL[CH] = {}, outR[CH] = {}, partOutL[NPART][CH] = {}, partOutR[NPART][CH] = {};
+    float dryL[CH] = {}, dryR[CH] = {}, send[CH] = {};
     int gpos = CH;
     // The held MIDI keys, in press order.
     int8_t keys[NKEYS];
@@ -125,13 +129,15 @@ private:
     int partsOf(int note, int *out) const;           // returns the part count, 1 or 2
     bool arpOwns(int note) const;                    // in SPLIT, only the keys below the split point
     void voiceRange(int part, int &first, int &count) const;
+    void poolRange(int part, int &first, int &count) const;
     void partOn(int part, int key, int note, int vel);
     void partOff(int part, int key);
-    void monoTo(int part, int note, int vel, bool legato);     // SOLO and UNISON: the stack to note; -1 releases it
+    void monoTo(int part, int note, int vel, bool legato);     // SOLO and mono UNISON: the stack to note; -1 releases it
     void polyOn(int part, int key, int note, int vel);
+    void polyUnisonOn(int part, int key, int note, int vel);
     int freeVoice(int part, int note);
     // cont: legato, with no new attack.
-    void startVoice(Voice &v, int part, int key, int note, int vel, float det, bool cont, bool glide);
+    void startVoice(Voice &v, int part, int key, int note, int vel, int uniIdx, int uniCount, uint32_t groupId, bool cont, bool glide);
     void release(Voice &v);
     void lineOn(int note, int vel);                  // the arpeggiator or sequencer note
     void lineOff();
@@ -142,6 +148,6 @@ private:
     void clockChunk();
     void lfoChunk(int part);
     void chunk();
-    void voiceChunk(Voice &v, float *out);
+    void voiceChunk(Voice &v, float *outL, float *outR);
 };
 } // namespace am

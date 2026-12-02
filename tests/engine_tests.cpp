@@ -241,7 +241,7 @@ int main(int argc, char **argv)
         Engine &u = *fresh(SR, testPatch({{ASSIGN, AS_UNISON}}));
         u.noteOn(60, 100);
         play(u, SR, 0.1f);
-        CHECK(u.voicesSounding() == 24, "UNISON: %d voices on one key", u.voicesSounding());
+        CHECK(u.voicesSounding() == 4, "UNISON: %d voices on one key (default 4)", u.voicesSounding());
         // POLY2: a repeated key gets its own voice back.
         Engine &p2 = *fresh(SR, testPatch({{ASSIGN, AS_POLY2}, {ENV2_R, 200}}));
         p2.noteOn(60, 100);
@@ -418,6 +418,189 @@ int main(int argc, char **argv)
                 equal = equal && L[i] == ref[i];
             CHECK(equal, "block %d: not the same sound as block 512", block);
         }
+    }
+
+    // Variable mono unison (2..24 voices), RMS balance, and live voice-count changes.
+    {
+        float rms4 = 0.0f, rms24 = 0.0f;
+        for (int uv : {2, 4, 8, 12, 16, 24}) {
+            Engine &e = *fresh(SR, testPatch({{ASSIGN, AS_UNISON}, {ENV2_R, 20}}));
+            e.setParam(perfParam(UNISON_VOICES), uv);
+            e.noteOn(60, 100);
+            const Stats s = play(e, SR, 0.3f);
+            CHECK(!s.nan && s.peak < 1.6f && s.rms > 0.01f, "mono unison %dV: peak %.3f rms %.4f", uv, s.peak, s.rms);
+            CHECK(e.voicesSounding() == uv, "mono unison %dV: %d voices sounding", uv, e.voicesSounding());
+            if (uv == 4)
+                rms4 = s.rms;
+            if (uv == 24)
+                rms24 = s.rms;
+            e.noteOff(60);
+            play(e, SR, 0.5f);
+            CHECK(e.voicesSounding() == 0, "mono unison %dV: %d voices after release", uv, e.voicesSounding());
+        }
+        CHECK(rms24 < rms4 * 1.8f && rms24 > rms4 * 0.5f, "unison RMS balance: 4V %.4f vs 24V %.4f", rms4, rms24);
+
+        Engine &live = *fresh(SR, testPatch({{ASSIGN, AS_UNISON}, {ENV2_R, 20}}));
+        live.setParam(perfParam(UNISON_VOICES), 4);
+        live.noteOn(60, 100);
+        play(live, SR, 0.1f);
+        CHECK(live.voicesSounding() == 4, "live unison start: %d voices", live.voicesSounding());
+        live.setParam(perfParam(UNISON_VOICES), 16);
+        play(live, SR, 0.1f);
+        CHECK(live.voicesSounding() == 16, "live unison expand to 16: %d voices", live.voicesSounding());
+        live.setParam(perfParam(UNISON_VOICES), 3);
+        play(live, SR, 0.5f);
+        CHECK(live.voicesSounding() == 3, "live unison shrink to 3: %d voices", live.voicesSounding());
+        live.noteOff(60);
+        play(live, SR, 0.5f);
+        CHECK(live.voicesSounding() == 0, "live unison after release: %d voices", live.voicesSounding());
+    }
+
+    // Unison detune: 0 ct vs 50 ct changes the rendered waveform, and live detune modulates cleanly.
+    {
+        const Program p = testPatch({{ASSIGN, AS_UNISON}, {OSC1_WAVE, W1_SINE}, {MIX, 0}});
+        auto capture = [&](int detune) {
+            Engine &e = *fresh(SR, p);
+            e.setParam(perfParam(UNISON_VOICES), 8);
+            e.setParam(perfParam(UNISON_DETUNE), detune);
+            e.noteOn(69, 100);
+            std::vector<float> L(16384), R(16384);
+            e.render(L.data(), R.data(), (int)L.size());
+            return L;
+        };
+        const std::vector<float> d0 = capture(0), d50 = capture(50);
+        double diff = 0.0, ref = 0.0;
+        for (size_t i = 0; i < d0.size(); i++) {
+            const double delta = (double)d0[i] - (double)d50[i];
+            diff += delta * delta;
+            ref += (double)d0[i] * (double)d0[i];
+        }
+        CHECK(diff > 0.1 * ref, "unison detune 0 vs 50 ct: diff %.4f vs ref %.4f", diff, ref);
+
+        Engine &mod = *fresh(SR, p);
+        mod.setParam(perfParam(UNISON_VOICES), 8);
+        mod.setParam(perfParam(UNISON_DETUNE), 0);
+        mod.noteOn(69, 100);
+        const Stats s0 = play(mod, SR, 0.2f);
+        mod.setParam(perfParam(UNISON_DETUNE), 50);
+        const Stats s1 = play(mod, SR, 0.2f);
+        CHECK(!s0.nan && !s1.nan && s1.rms > 0.01f, "live unison detune modulation failed");
+    }
+
+    // Poly unison: chords, partial release, VOICES cap, pool stealing, HOLD, DUAL/SPLIT, live toggle.
+    {
+        Engine &e = *fresh(SR, testPatch({{ASSIGN, AS_UNISON}, {ENV2_R, 20}}));
+        e.setParam(perfParam(UNISON_VOICES), 6);
+        e.setParam(perfParam(UNISON_POLY), 1);
+        for (int n : {48, 52, 55})
+            e.noteOn(n, 100);
+        const Stats chord = play(e, SR, 0.2f);
+        CHECK(!chord.nan && chord.peak < 1.6f && e.voicesSounding() == 18, "poly unison 3-note 6V chord: %d voices",
+              e.voicesSounding());
+        e.noteOff(52);
+        play(e, SR, 0.5f);
+        CHECK(e.voicesSounding() == 12, "poly unison partial release: %d voices remain (12 wanted)", e.voicesSounding());
+        e.noteOff(48);
+        e.noteOff(55);
+        play(e, SR, 0.5f);
+        CHECK(e.voicesSounding() == 0, "poly unison full release: %d voices remain", e.voicesSounding());
+
+        // VOICES cap (4 notes * 6 unison = 24 voices) with clean whole-note stealing.
+        Engine &cap = *fresh(SR, testPatch({{ASSIGN, AS_UNISON}, {ENV2_R, 20}}));
+        cap.setParam(perfParam(VOICES), 0);
+        cap.setParam(perfParam(UNISON_VOICES), 6);
+        cap.setParam(perfParam(UNISON_POLY), 1);
+        for (int n : {48, 50, 52, 53, 55, 57}) {
+            cap.noteOn(n, 100);
+            play(cap, SR, 0.02f);
+        }
+        play(cap, SR, 0.1f);
+        CHECK(cap.voicesSounding() == 24, "poly unison VOICES 4 cap: %d voices (24 wanted)", cap.voicesSounding());
+        for (int n : {48, 50, 52, 53, 55, 57})
+            cap.noteOff(n);
+        play(cap, SR, 0.5f);
+        CHECK(cap.voicesSounding() == 0, "poly unison VOICES 4 cap after release: %d voices", cap.voicesSounding());
+
+        // Pool stealing at max 24 unison voices (VOICE_POOL / 24 = 8 note groups = 192 voices).
+        Engine &big = *fresh(SR, testPatch({{ASSIGN, AS_UNISON}, {ENV2_R, 20}}));
+        big.setParam(perfParam(UNISON_VOICES), 24);
+        big.setParam(perfParam(UNISON_POLY), 1);
+        for (int n = 48; n < 58; n++) {
+            big.noteOn(n, 100);
+            play(big, SR, 0.02f);
+        }
+        const Stats full = play(big, SR, 0.1f);
+        CHECK(!full.nan && full.peak < 1.6f && big.voicesSounding() == VOICE_POOL,
+              "poly unison 24V pool steal: %d voices, peak %.3f", big.voicesSounding(), full.peak);
+        for (int n = 48; n < 58; n++)
+            big.noteOff(n);
+        play(big, SR, 0.5f);
+        CHECK(big.voicesSounding() == 0, "poly unison 24V pool after release: %d voices", big.voicesSounding());
+
+        // HOLD in poly unison.
+        Engine &h = *fresh(SR, testPatch({{ASSIGN, AS_UNISON}, {ENV2_R, 20}}));
+        h.setParam(perfParam(UNISON_VOICES), 4);
+        h.setParam(perfParam(UNISON_POLY), 1);
+        h.setParam(perfParam(HOLD), 1);
+        h.noteOn(60, 100);
+        h.noteOn(64, 100);
+        play(h, SR, 0.1f);
+        h.noteOff(60);
+        h.noteOff(64);
+        play(h, SR, 0.2f);
+        CHECK(h.voicesSounding() == 8, "poly unison HOLD: %d voices kept", h.voicesSounding());
+        h.setParam(perfParam(HOLD), 0);
+        play(h, SR, 0.5f);
+        CHECK(h.voicesSounding() == 0, "poly unison HOLD off: %d voices remain", h.voicesSounding());
+
+        // DUAL and SPLIT in poly unison.
+        Engine &dual = *fresh(SR, testPatch({{ASSIGN, AS_UNISON}, {ENV2_R, 20}}));
+        dual.setParam(perfParam(KEY_MODE), KM_DUAL);
+        dual.setParam(perfParam(UNISON_VOICES), 4);
+        dual.setParam(perfParam(UNISON_POLY), 1);
+        dual.noteOn(60, 100);
+        dual.noteOn(64, 100);
+        play(dual, SR, 0.1f);
+        CHECK(dual.voicesSounding() == 16, "DUAL poly unison 2 notes x 4V x 2 parts: %d voices", dual.voicesSounding());
+        dual.setParam(perfParam(UNISON_POLY), 0);
+        play(dual, SR, 0.5f);
+        CHECK(dual.voicesSounding() == 0, "toggle UNISON_POLY off: %d voices remain", dual.voicesSounding());
+
+        Engine &sp = *fresh(SR, testPatch({{ASSIGN, AS_UNISON}, {ENV2_R, 20}}));
+        sp.setPatch(LOWER, testPatch({{ASSIGN, AS_UNISON}, {AMP_LEVEL, 0}, {ENV2_R, 20}}));
+        sp.setParam(perfParam(KEY_MODE), KM_SPLIT);
+        sp.setParam(perfParam(UNISON_VOICES), 4);
+        sp.setParam(perfParam(UNISON_POLY), 1);
+        sp.noteOn(48, 100);
+        const Stats spLow = play(sp, SR, 0.2f);
+        sp.noteOff(48);
+        play(sp, SR, 0.5f);
+        sp.noteOn(72, 100);
+        const Stats spHigh = play(sp, SR, 0.2f);
+        CHECK(spLow.rms < 1e-4f && spHigh.rms > 0.01f && sp.voicesSounding() == 4,
+              "SPLIT poly unison: low %.4f, high %.4f, voices %d", spLow.rms, spHigh.rms, sp.voicesSounding());
+    }
+
+    // Stereo unison pan spread: 0% is exact mono, 100% is wide stereo, live update works, non-unison stays mono.
+    {
+        Engine &m = *fresh(SR, testPatch({{ASSIGN, AS_UNISON}}));
+        m.setParam(perfParam(UNISON_VOICES), 8);
+        m.setParam(perfParam(UNISON_DETUNE), 15);
+        m.setParam(perfParam(UNISON_SPREAD), 0);
+        m.noteOn(60, 100);
+        const Stats mono = play(m, SR, 0.4f);
+        CHECK(!mono.nan && mono.side == 0.0f && mono.rms > 0.01f, "unison spread 0%%: side %.6f rms %.4f", mono.side,
+              mono.rms);
+        m.setParam(perfParam(UNISON_SPREAD), 100);
+        const Stats wide = play(m, SR, 0.4f);
+        CHECK(!wide.nan && wide.side > 0.1f * wide.rms, "unison spread 100%% live: side %.4f vs rms %.4f", wide.side,
+              wide.rms);
+
+        Engine &poly = *fresh(SR, testPatch({{ASSIGN, AS_POLY1}}));
+        poly.setParam(perfParam(UNISON_SPREAD), 100);
+        poly.noteOn(60, 100);
+        const Stats polyMono = play(poly, SR, 0.3f);
+        CHECK(polyMono.side == 0.0f, "POLY1 with unison spread 100%%: side %.6f (0 wanted)", polyMono.side);
     }
 
     if (fails == 0)

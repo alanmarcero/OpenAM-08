@@ -514,6 +514,12 @@ juce::String Panel::lcdLine(int row) const
         return fit("STEP " + juce::String(s + 1).paddedLeft('0', 2) + " " + SW[juce::jmin(2, (int)pt.sw[s])],
                    juce::MidiMessage::getMidiNoteName(pt.note[s], true, true, 4) + " " + juce::String(pt.gate[s]) + "%");
     }
+    if (proc.value(partParam(part, ASSIGN)) == AS_UNISON) {
+        const juce::String uniMode = proc.value(perfParam(UNISON_POLY)) ? "POLY " : "MONO ";
+        return fit(uniMode + juce::String(proc.value(perfParam(UNISON_VOICES))) + "V",
+                   juce::String(proc.value(perfParam(UNISON_DETUNE))) + "CT " +
+                       juce::String(proc.value(perfParam(UNISON_SPREAD))) + "%");
+    }
     if (mode == KM_WHOLE) {
         paramText(perfParam(VOICES), proc.value(perfParam(VOICES)), t, sizeof t);
         return fit("WHOLE", juce::String(POLY_VOICES[proc.value(perfParam(VOICES))]) + "V  " +
@@ -914,7 +920,7 @@ void Panel::build()
         drawRule(g, {{LEFT, 82.0f}, {RIGHT, 82.0f}}, dim::frameRule);
     });
 
-    const auto c1 = juce::Rectangle<float>(LEFT, ROW[0], 135.0f, 487.0f), c2 = c1.translated(162.0f, 0.0f);
+    const auto c1 = juce::Rectangle<float>(LEFT, ROW[0], 135.0f, 308.0f), c2 = c1.translated(162.0f, 0.0f);
     art([c1, c2](juce::Graphics &g) {
         drawRibbon(g, c1, true);
         drawRibbon(g, c2, false);
@@ -1062,6 +1068,19 @@ void Panel::build()
 
     // ------------------------------------------------------------------- row 3 ---
     // wider scales than rows 1-2, for the words; the parts an even gap apart, twice that between sections
+    header(LEFT, 421, 2, "UNISON");
+    text("POLY", 124, r3 - TITLE);
+    mapKey(key(juce::Rectangle<float>(dim::keyW, dim::keyH).withCentre({124.0f, r3}),
+               [this] {
+                   proc.setValue(perfParam(UNISON_POLY), proc.value(perfParam(UNISON_POLY)) ? 0 : 1);
+                   touch(perfParam(UNISON_POLY));
+               },
+               [this] { return proc.value(perfParam(UNISON_POLY)) != 0; }),
+           perfParam(UNISON_POLY));
+    dots(knob(-1, perfParam(UNISON_VOICES), 206, 2, "VOICES"), POT);
+    dots(knob(-1, perfParam(UNISON_DETUNE), 291, 2, "DETUNE"), POT);
+    dots(knob(-1, perfParam(UNISON_SPREAD), 376, 2, "SPREAD"), POT);
+
     header(CONTROLS, 800, 2, "VOICE");
     knob(ASSIGN, -1, 521, 2, "ASSIGN", {"POLY1", "POLY2", "SOLO", "UNISON"}, nullptr, 150.0f);
     twoWay(slide(PORTA_SW, -1, 635, 2), "", "ON", "OFF");

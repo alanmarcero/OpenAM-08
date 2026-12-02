@@ -74,8 +74,8 @@ public:
         wet = 0.0f;
         shown = CH_OFF;
     }
-    // x: the mono voices. intensity: the CE-1's, 0..1.
-    void process(const float *x, float *L, float *R, int n, int mode, float intensity)
+    // inL/inR: the stereo voice mix. intensity: the CE-1's, 0..1.
+    void process(const float *inL, const float *inR, float *L, float *R, int n, int mode, float intensity)
     {
         if (mode != shown && wet < 1e-3f)
             shown = mode;                            // switch once the old mode fades out
@@ -101,17 +101,17 @@ public:
             ph += inc;
             ph -= std::floor(ph);
             const float tri = 1.0f - 4.0f * std::fabs(ph - 0.5f);   // -1..1
-            lineA.push(x[i]);
-            lineB.push(x[i]);
+            lineA.push(shown == CH_CE1 ? 0.5f * (inL[i] + inR[i]) : inL[i]);
+            lineB.push(inR[i]);
             const float a = toneA.run(lineA.read((mid + depth * tri) * sr), k);
             if (shown == CH_CE1) {
-                L[i] = 0.8f * (x[i] + wet * a);
-                R[i] = 0.8f * (x[i] - wet * a);
+                L[i] = 0.8f * (inL[i] + wet * a);
+                R[i] = 0.8f * (inR[i] - wet * a);
                 continue;
             }
             const float b = toneB.run(lineB.read((mid - depth * tri) * sr), k);
-            L[i] = 0.8f * (x[i] + wet * a);
-            R[i] = 0.8f * (x[i] + wet * b);
+            L[i] = 0.8f * (inL[i] + wet * a);
+            R[i] = 0.8f * (inR[i] + wet * b);
         }
         toneA.a = flushDn(toneA.a);
         toneA.b = flushDn(toneA.b);

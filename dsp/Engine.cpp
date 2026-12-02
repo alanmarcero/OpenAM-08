@@ -140,11 +140,33 @@ const float *cutoffTable()
 
 enum { K_LINE = 1000, K_STACK = 2000 };      // the arpeggiator or sequencer key; the SOLO and UNISON key
 constexpr float VOICE_GAIN = 0.5f, DRIVE = 0.5f, RES_MAX = 4.45f;
-const float UNISON_SPREAD = 8.0f;            // cents across the stack, an estimate
 const float ARP_STEPS_PER_BEAT[NARPRATE] = {1, 2, 3, 4, 6, 8};
 const float SEQ_STEPS_PER_BEAT[NSEQSCALE] = {8, 4, 3, 6};
 
 inline float coefOf(float sec, float rate) { return 1.0f - std::exp(-1.0f / (maxf(sec, 1e-5f) * rate)); }
+
+float uniNorm(int idx, int count)
+{
+    if (count <= 1)
+        return 0.0f;
+    return 2.0f * (float)idx / (float)(count - 1) - 1.0f;
+}
+
+// Alternates L/R symmetrically around the center so pitch detune is not tilted to one side.
+float uniPan(int idx, int count)
+{
+    if (count <= 1)
+        return 0.0f;
+    const int mirror = idx < count / 2 ? idx : count - 1 - idx;
+    return uniNorm(idx, count) * ((mirror & 1) ? -1.0f : 1.0f);
+}
+
+float uniGain(int count)
+{
+    if (count <= 1)
+        return 1.0f;
+    return 1.0f / std::sqrt((float)count);
+}
 } // namespace
 
 /* ------------------------------------------------------------------- setup --- */
@@ -155,7 +177,7 @@ Engine::Engine()
     tab = blepTables();
     cutoffTable();
     uint32_t s = 0x51F15EEDu;
-    for (int i = 0; i < MAXV; i++) {
+    for (int i = 0; i < VOICE_POOL; i++) {
         V[i].seed = 0x1234567u + 7919u * (uint32_t)i;
         V[i].own = rndF(s) * 1.0f;                  // each voice's fixed detune, -1..1 cent
         V[i].o1.ph = 0.5f + 0.5f * rndF(s);
@@ -205,8 +227,13 @@ void Engine::setParam(int p, int v)
     // These parameters change where keys go: release every key so none sticks.
     const int q = p - NPARTPATCH;
     if (p == partParam(UPPER, ASSIGN) || p == partParam(LOWER, ASSIGN) || q == KEY_MODE || q == SPLIT_POINT ||
-        q == VOICES || q == ARP || q == SEQ_PLAY)
+        q == VOICES || q == ARP || q == SEQ_PLAY || q == UNISON_POLY)
         allOff();
+    if (q == UNISON_VOICES && !P[perfParam(UNISON_POLY)]) {
+        for (int part = 0; part < NPART; part++)
+            if (P[partParam(part, ASSIGN)] == AS_UNISON && parts[part].nHeld > 0)
+                monoTo(part, parts[part].held[parts[part].nHeld - 1].note, parts[part].lastVel, true);
+    }
     switch (q) {
     case SEQ_PLAY:
         seqRebuild();
@@ -270,8 +297,19 @@ void Engine::voiceRange(int part, int &first, int &count) const
         count = part == UPPER ? n : 0;
         return;
     }
-    first = part == UPPER ? 0 : n / 2;
+    first = part == UPPER ? 0 : VOICE_POOL / 2;
     count = n / 2;
+}
+
+void Engine::poolRange(int part, int &first, int &count) const
+{
+    if (P[perfParam(KEY_MODE)] == KM_WHOLE) {
+        first = 0;
+        count = part == UPPER ? VOICE_POOL : 0;
+        return;
+    }
+    first = part == UPPER ? 0 : VOICE_POOL / 2;
+    count = VOICE_POOL / 2;
 }
 
 void Engine::keyDown(int note, int vel)
@@ -348,8 +386,12 @@ void Engine::partOn(int part, int key, int note, int vel)
         ps.held[ps.nHeld++] = {(int16_t)key, (int8_t)note};
     ps.lastVel = vel;
     const int assign = P[partParam(part, ASSIGN)];
-    if (assign == AS_SOLO || assign == AS_UNISON) {
+    if (assign == AS_SOLO || (assign == AS_UNISON && !P[perfParam(UNISON_POLY)])) {
         monoTo(part, note, vel, legato);
+        return;
+    }
+    if (assign == AS_UNISON) {
+        polyUnisonOn(part, key, note, vel);
         return;
     }
     polyOn(part, key, note, vel);
@@ -362,7 +404,7 @@ void Engine::partOff(int part, int key)
     Held *end = std::remove_if(ps.held, ps.held + ps.nHeld, [key](const Held &h) { return h.key == key; });
     ps.nHeld = (int)(end - ps.held);
     const int assign = P[partParam(part, ASSIGN)];
-    if (assign == AS_SOLO || assign == AS_UNISON) {
+    if (assign == AS_SOLO || (assign == AS_UNISON && !P[perfParam(UNISON_POLY)])) {
         if (!wasLast)
             return;
         // Last-note priority: the previous held key plays again.
@@ -374,22 +416,26 @@ void Engine::partOff(int part, int key)
         return;
     }
     for (auto &v : V) {
-        if (v.part != part)
-            continue;
-        if (v.pendKey == key)
+        if (v.pendKey == key && v.pendPart == part) {
             v.pendNote = v.pendKey = -1;         // released before its note started
-        if (v.key == key && v.gate)
+            v.pendGroupId = 0;
+        }
+        if (v.part == part && v.key == key && v.gate)
             release(v);
     }
 }
 
 void Engine::monoTo(int part, int note, int vel, bool legato)
 {
-    int first, count;
-    voiceRange(part, first, count);
-    const int n = P[partParam(part, ASSIGN)] == AS_UNISON ? count : std::min(count, 1);
+    int first, poolCount;
+    poolRange(part, first, poolCount);
+    if (poolCount == 0)
+        return;
+    const bool uni = P[partParam(part, ASSIGN)] == AS_UNISON;
+    const int n = uni ? std::min(poolCount, (int)P[perfParam(UNISON_VOICES)]) : 1;
+    const int scan = std::min(poolCount, MAXV);
     const bool porta = P[partParam(part, PORTA_SW)] != 0;
-    for (int j = 0; j < count; j++) {
+    for (int j = 0; j < scan; j++) {
         Voice &v = V[first + j];
         const bool mine = v.key == K_STACK && v.part == part && v.gate;
         if (j >= n || note < 0) {
@@ -397,8 +443,7 @@ void Engine::monoTo(int part, int note, int vel, bool legato)
                 release(v);
             continue;
         }
-        const float spread = n > 1 ? UNISON_SPREAD * (2.0f * (float)j / (float)(n - 1) - 1.0f) : 0.0f;
-        startVoice(v, part, K_STACK, note, vel, spread, legato && mine, porta);
+        startVoice(v, part, K_STACK, note, vel, j, n, 0, legato && mine, porta);
     }
     if (note >= 0)
         parts[part].lastPitch = (float)note;
@@ -415,6 +460,10 @@ void Engine::polyOn(int part, int key, int note, int vel)
         v.pendNote = note;                       // steal: fade out in 4.5 ms, then play this note
         v.pendKey = key;
         v.pendVel = vel;
+        v.pendPart = part;
+        v.pendUniIdx = 0;
+        v.pendUniCount = 1;
+        v.pendGroupId = 0;
         v.pendGlide = glide;
         v.gate = false;
         v.age = ++ageN;
@@ -422,7 +471,154 @@ void Engine::polyOn(int part, int key, int note, int vel)
             v.fade = 0.9999f;
         return;
     }
-    startVoice(v, part, key, note, vel, 0.0f, false, glide);
+    startVoice(v, part, key, note, vel, 0, 1, 0, false, glide);
+    parts[part].lastPitch = (float)note;
+}
+
+void Engine::polyUnisonOn(int part, int key, int note, int vel)
+{
+    int first, poolCount, polyFirst, polyCount;
+    poolRange(part, first, poolCount);
+    voiceRange(part, polyFirst, polyCount);
+    if (poolCount == 0 || polyCount == 0)
+        return;
+    const int uv = std::min(poolCount, (int)P[perfParam(UNISON_VOICES)]);
+    const int maxGroups = std::max(1, std::min(polyCount, poolCount / uv));
+
+    struct GroupInfo {
+        uint32_t id;
+        uint32_t age;
+        bool held;
+    };
+    GroupInfo groups[VOICE_POOL / 2];
+    int nGroups = 0;
+    for (int i = first; i < first + poolCount; i++) {
+        const Voice &v = V[i];
+        const bool pending = v.pendNote >= 0 && v.pendGroupId != 0;
+        const bool active = !pending && (v.gate || v.st2 != ES_IDLE) && v.groupId != 0;
+        if (!pending && !active)
+            continue;
+        const uint32_t gid = pending ? v.pendGroupId : v.groupId;
+        const bool held = pending || v.gate;
+        int at = -1;
+        for (int g = 0; g < nGroups; g++) {
+            if (groups[g].id == gid) {
+                at = g;
+                break;
+            }
+        }
+        if (at >= 0) {
+            groups[at].held = groups[at].held || held;
+            groups[at].age = std::min(groups[at].age, v.age);
+            continue;
+        }
+        if (nGroups < VOICE_POOL / 2)
+            groups[nGroups++] = {gid, v.age, held};
+    }
+
+    int chosen[MAXV];
+    int nChosen = 0;
+    const auto alreadyChosen = [&](int idx) {
+        for (int c = 0; c < nChosen; c++)
+            if (chosen[c] == idx)
+                return true;
+        return false;
+    };
+    const auto pickOldestGroup = [&]() -> uint32_t {
+        int best = -1;
+        for (int g = 0; g < nGroups; g++) {
+            if (best < 0) {
+                best = g;
+                continue;
+            }
+            if (groups[g].held != groups[best].held) {
+                if (!groups[g].held)
+                    best = g;
+                continue;
+            }
+            if (groups[g].age < groups[best].age)
+                best = g;
+        }
+        if (best < 0)
+            return 0;
+        const uint32_t gid = groups[best].id;
+        groups[best] = groups[--nGroups];
+        return gid;
+    };
+    const auto evictGroup = [&](uint32_t gid) {
+        for (int i = first; i < first + poolCount; i++) {
+            Voice &v = V[i];
+            const bool match = (v.pendNote >= 0 && v.pendGroupId == gid) ||
+                               (v.pendNote < 0 && v.groupId == gid && (v.gate || v.st2 != ES_IDLE));
+            if (!match)
+                continue;
+            if (nChosen < uv && !alreadyChosen(i)) {
+                chosen[nChosen++] = i;
+                continue;
+            }
+            v.pendNote = v.pendKey = -1;
+            v.pendGroupId = 0;
+            v.groupId = 0;
+            v.key = -1;
+            v.gate = false;
+            if (v.st2 != ES_IDLE && v.level > 0.001f) {
+                if (v.fade >= 1.0f)
+                    v.fade = 0.9999f;
+                continue;
+            }
+            v.st1 = v.st2 = ES_IDLE;
+            v.env1 = v.env2 = v.level = 0.0f;
+        }
+    };
+
+    while (nGroups >= maxGroups) {
+        const uint32_t gid = pickOldestGroup();
+        if (gid == 0)
+            break;
+        evictGroup(gid);
+    }
+    for (int i = first; nChosen < uv && i < first + poolCount; i++) {
+        const Voice &v = V[i];
+        if (!v.gate && v.pendNote < 0 && v.st2 == ES_IDLE && !alreadyChosen(i))
+            chosen[nChosen++] = i;
+    }
+    for (int i = first; nChosen < uv && i < first + poolCount; i++) {
+        const Voice &v = V[i];
+        if (!v.gate && v.pendNote < 0 && v.groupId == 0 && !alreadyChosen(i))
+            chosen[nChosen++] = i;
+    }
+    while (nChosen < uv && nGroups > 0) {
+        const uint32_t gid = pickOldestGroup();
+        if (gid == 0)
+            break;
+        evictGroup(gid);
+    }
+    if (nChosen == 0)
+        return;
+
+    if (++groupSeq == 0)
+        ++groupSeq;
+    const uint32_t gid = groupSeq;
+    const bool glide = P[partParam(part, PORTA_SW)] != 0;
+    for (int j = 0; j < nChosen; j++) {
+        Voice &v = V[chosen[j]];
+        if (v.st2 != ES_IDLE && v.level > 0.001f) {
+            v.pendNote = note;
+            v.pendKey = key;
+            v.pendVel = vel;
+            v.pendPart = part;
+            v.pendUniIdx = j;
+            v.pendUniCount = nChosen;
+            v.pendGroupId = gid;
+            v.pendGlide = glide;
+            v.gate = false;
+            v.age = ++ageN;
+            if (v.fade >= 1.0f)
+                v.fade = 0.9999f;
+            continue;
+        }
+        startVoice(v, part, key, note, vel, j, nChosen, gid, false, glide);
+    }
     parts[part].lastPitch = (float)note;
 }
 
@@ -466,17 +662,20 @@ int Engine::freeVoice(int part, int note)
     return oldest;
 }
 
-void Engine::startVoice(Voice &v, int part, int key, int note, int vel, float det, bool cont, bool glide)
+void Engine::startVoice(Voice &v, int part, int key, int note, int vel, int uniIdx, int uniCount, uint32_t groupId, bool cont, bool glide)
 {
     const float from = cont ? v.pitch : parts[part].lastPitch;
     v.part = part;
     v.key = key;
     v.note = note;
-    v.det = det;
+    v.uniIdx = uniIdx;
+    v.uniCount = uniCount;
+    v.groupId = groupId;
     v.target = (float)note;
     v.gate = true;
     v.fade = 1.0f;
     v.pendNote = v.pendKey = -1;
+    v.pendGroupId = 0;
     v.vel = (float)(vel * vel) * (1.0f / (127.0f * 127.0f));
     v.pitch = glide ? from : (float)note;
     v.glide = 0.0f;
@@ -544,6 +743,7 @@ void Engine::allOff()
         ps.nHeld = 0;
     for (auto &v : V) {
         v.pendNote = v.pendKey = -1;
+        v.pendGroupId = 0;
         release(v);
     }
 }
@@ -555,6 +755,9 @@ void Engine::panic()
         v.st1 = v.st2 = ES_IDLE;
         v.env1 = v.env2 = v.level = 0.0f;
         v.key = -1;
+        v.uniIdx = 0;
+        v.uniCount = 1;
+        v.groupId = 0;
         v.fade = 1.0f;
     }
 }
@@ -772,7 +975,7 @@ void Engine::lfoChunk(int part)
 }
 
 /* --------------------------------------------------------------- the voice --- */
-void Engine::voiceChunk(Voice &v, float *out)
+void Engine::voiceChunk(Voice &v, float *outL, float *outR)
 {
     const int16_t *Q = P + v.part * NPATCH;
     const PartState &ps = parts[v.part];
@@ -790,7 +993,8 @@ void Engine::voiceChunk(Voice &v, float *out)
     const int dst = Q[OSC_MOD_DST];
     const bool to1 = dst != MD_VCO2, to2 = dst != MD_VCO1;
     const float key = v.pitch + 12.0f * (float)P[perfParam(OCTAVE)] + (float)P[perfParam(TRANSPOSE)];
-    const float base = key + bendS * (float)Q[BEND_RANGE] + (v.det + v.drift + v.own) * 0.01f +
+    const float det = uniNorm(v.uniIdx, v.uniCount) * (float)P[perfParam(UNISON_DETUNE)];
+    const float base = key + bendS * (float)Q[BEND_RANGE] + (det + v.drift + v.own) * 0.01f +
                        modS * 0.5f * sinTurn(ps.lfoPh);
     const float lfoSemis = poly(LFO_PITCH_POLY, Q[OSC_LFO_MOD]) * 12.0f * lfo;
     const float envSemis = poly(ENV_PITCH_POLY, Q[OSC_ENV_MOD]) * 12.0f * (Q[ENV1_POL] == POL_NORMAL ? 1.0f : -1.0f);
@@ -829,7 +1033,12 @@ void Engine::voiceChunk(Voice &v, float *out)
     const int src = Q[PWM_SRC];
     tgt[SM_PWM] = 1.2f * (float)Q[PWM] * (1.0f / 255.0f) * (src == PS_LFO ? 0.5f + 0.5f * lfo : 1.0f);
     const float trem = AMP_LFO_DEPTH[Q[AMP_LFO_MOD]];
-    tgt[SM_LEVEL] = (float)Q[AMP_LEVEL] * (1.0f / 255.0f) * (1.0f - trem * 0.5f * (1.0f - ps.lfoOut)) * v.vel;
+    tgt[SM_LEVEL] = (float)Q[AMP_LEVEL] * (1.0f / 255.0f) * (1.0f - trem * 0.5f * (1.0f - ps.lfoOut)) * v.vel *
+                    uniGain(v.uniCount);
+    const float pan = uniPan(v.uniIdx, v.uniCount) * (float)P[perfParam(UNISON_SPREAD)] * 0.01f;
+    const float theta = (pan + 1.0f) * (PI * 0.25f);
+    tgt[SM_PANL] = pan == 0.0f ? 1.0f : std::cos(theta) * 1.41421356f;
+    tgt[SM_PANR] = pan == 0.0f ? 1.0f : std::sin(theta) * 1.41421356f;
 
     // KEY FOLLOW shortens the envelopes up the keyboard. The amount is an estimate.
     const int kf = Q[ENV_KEY_FOLLOW];
@@ -848,6 +1057,10 @@ void Engine::voiceChunk(Voice &v, float *out)
     const int w1 = Q[OSC1_WAVE], w2 = Q[OSC2_WAVE] % 3;
     const bool noise1 = w1 == W1_NOISE, sync = Q[OSC2_SYNC] != 0;
     const float xmod = 3.035f * (float)Q[OSC1_XMOD] * (1.0f / 255.0f);
+    // Exponential FM with a zero-mean sine shifts the mean frequency by I0(xmod * ln 2); divide it out to stay in tune.
+    const float xu = xmod * 0.69314718f;
+    const float xu2 = 0.25f * xu * xu;
+    const float xmodComp = 1.0f + xu2 * (1.0f + xu2 * (0.25f + xu2 * (1.0f / 36.0f + xu2 * (1.0f / 576.0f))));
     const bool pulse1 = w1 == W1_PULSE, pulse2 = w2 == W2_PULSE;
     static const Shape SHAPE1[NOSC1WAVE] = {SH_SINE, SH_TRI, SH_SAW, SH_PULSE, SH_PULSE, SH_SAW};
     static const Shape SHAPE2[3] = {SH_SINE, SH_SAW, SH_PULSE};
@@ -908,9 +1121,13 @@ void Engine::voiceChunk(Voice &v, float *out)
                 v.env1 = v.env2 = 0.0f;
                 v.st1 = v.st2 = ES_IDLE;
                 v.key = -1;
+                v.groupId = 0;
                 if (v.pendNote >= 0) {
-                    const int n = v.pendNote, k = v.pendKey, vl = v.pendVel;
-                    startVoice(v, v.part, k, n, vl, 0.0f, false, v.pendGlide);
+                    const int n = v.pendNote, k = v.pendKey, vl = v.pendVel, pt = v.pendPart;
+                    const int ui = v.pendUniIdx, uc = v.pendUniCount;
+                    const uint32_t gid = v.pendGroupId;
+                    const bool gl = v.pendGlide;
+                    startVoice(v, pt, k, n, vl, ui, uc, gid, false, gl);
                 }
                 continue;
             }
@@ -948,7 +1165,7 @@ void Engine::voiceChunk(Voice &v, float *out)
             float wd1 = 0.0f, wd2 = 0.0f;
             float i1 = minf(inc1, 0.45f);
             if (xmod > 0.0f)
-                i1 = minf(inc1 * fexp2(xmod * v.o2now), 0.45f);
+                i1 = minf(inc1 * fexp2(xmod * v.o2now) / xmodComp, 0.45f);
             float o1 = v.o1.tick(tab, wv1, i1, -1.0f, wr1, wd1);
             const float o2 = v.o2.tick(tab, wv2, minf(inc2, 0.45f), sync && wr1 ? wd1 : -1.0f, wr2, wd2);
             v.o2now = wv2.at(v.o2.ph);
@@ -978,13 +1195,15 @@ void Engine::voiceChunk(Voice &v, float *out)
             y = v.os1.down(v.os2.down(yos[0], yos[1]), v.os2.down(yos[2], yos[3]));
         const float o = softT(y * 0.8f) * (1.0f / 0.8f) * vca * VOICE_GAIN;
         lvl = maxf(lvl, vca);
-        out[s] += o;
+        outL[s] += o * cur[SM_PANL];
+        outR[s] += o * cur[SM_PANR];
     }
     v.level = lvl;
     // Free the voice after its release ends.
     if (!v.gate && v.pendNote < 0 && v.st2 == ES_IDLE) {
         v.env1 = v.env2 = 0.0f;
         v.key = -1;
+        v.groupId = 0;
     }
     for (float &f : v.f)
         f = flushDn(f);
@@ -1003,23 +1222,27 @@ void Engine::chunk()
     clockChunk();
     for (int p = 0; p < NPART; p++) {
         lfoChunk(p);
-        std::memset(partOut[p], 0, sizeof partOut[p]);
+        std::memset(partOutL[p], 0, sizeof partOutL[p]);
+        std::memset(partOutR[p], 0, sizeof partOutR[p]);
     }
     for (auto &v : V) {
         if (v.key < 0 && v.st2 == ES_IDLE && v.pendNote < 0) {
             v.level = 0.0f;
             continue;
         }
-        voiceChunk(v, partOut[v.part]);
+        voiceChunk(v, partOutL[v.part], partOutR[v.part]);
     }
     // The part with the higher DELAY LEVEL sets TIME and FEEDBACK.
     const int dl0 = P[partParam(UPPER, DELAY_LEVEL)], dl1 = P[partParam(LOWER, DELAY_LEVEL)];
     const int lead = dl1 > dl0 ? LOWER : UPPER;
+    const float s0 = (float)(dl0 * dl0) / 225.0f, s1 = (float)(dl1 * dl1) / 225.0f;
     for (int i = 0; i < CH; i++) {
-        dry[i] = partOut[UPPER][i] + partOut[LOWER][i];
-        send[i] = partOut[UPPER][i] * (float)(dl0 * dl0) / 225.0f + partOut[LOWER][i] * (float)(dl1 * dl1) / 225.0f;
+        dryL[i] = partOutL[UPPER][i] + partOutL[LOWER][i];
+        dryR[i] = partOutR[UPPER][i] + partOutR[LOWER][i];
+        send[i] = 0.5f * (partOutL[UPPER][i] + partOutR[UPPER][i]) * s0 +
+                  0.5f * (partOutL[LOWER][i] + partOutR[LOWER][i]) * s1;
     }
-    chorus.process(dry, outL, outR, CH, P[perfParam(CHORUS)], (float)P[perfParam(CE1_INTENSITY)] / 127.0f);
+    chorus.process(dryL, dryR, outL, outR, CH, P[perfParam(CHORUS)], (float)P[perfParam(CE1_INTENSITY)] / 127.0f);
     if (dl0 + dl1 > 0)
         delay.process(send, outL, outR, CH, 15, P[partParam(lead, DELAY_TIME)], P[partParam(lead, DELAY_FEEDBACK)]);
     // An 8 Hz DC blocker, then a soft clip on the output.
@@ -1055,6 +1278,6 @@ void Engine::render(float *L, float *R, int n)
 
 int Engine::voicesSounding() const
 {
-    return (int)std::count_if(V, V + MAXV, [](const Voice &v) { return v.key >= 0 && v.st2 != ES_IDLE; });
+    return (int)std::count_if(V, V + VOICE_POOL, [](const Voice &v) { return v.key >= 0 && v.st2 != ES_IDLE; });
 }
 } // namespace am
