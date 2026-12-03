@@ -6,7 +6,7 @@ the JP-08's own backup files (.PRM).
 
 ![OpenAM-08 editor](docs/screenshots/preview.png)
 
-[Download the latest release](https://github.com/alanmarcero/OpenAM08/releases/latest) · [Install with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager/releases/latest)
+[Download the latest release](https://github.com/alanmarcero/OpenAM08-releases/releases/latest) · [Install with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest)
 
 ## Beta
 
