@@ -33,6 +33,7 @@ juce::Rectangle<int> knobBounds(juce::Point<float> c)
     return juce::Rectangle<float>(2.0f * dim::knobPaint, 2.0f * dim::knobPaint).withCentre(c).getSmallestIntegerContainer();
 }
 float legendWidth(const juce::String &s) { return textWidth(font(Face::legend, dim::legend), s); }
+bool isMenuTrigger(const juce::MouseEvent &e) { return e.mods.isPopupMenu() || e.mods.isAltDown(); }
 
 // ------------------------------------------------------------------------- a parameter's control ---
 // Every part paints in panel units (setOrigin), so it snaps to the same pixels as the background.
@@ -62,7 +63,7 @@ public:
     }
     void mouseDown(const juce::MouseEvent &e) override
     {
-        right = e.mods.isPopupMenu();
+        right = isMenuTrigger(e);
         if (right) {
             panel.proc.midiCc.showMenu(param()->paramID, *this);
             return;
@@ -76,7 +77,7 @@ public:
     }
     void mouseDrag(const juce::MouseEvent &e) override
     {
-        if (!right && !e.mods.isPopupMenu())
+        if (!right && !isMenuTrigger(e))
             drag(e, startY - e.position.y);
     }
     void mouseUp(const juce::MouseEvent &) override
@@ -98,7 +99,7 @@ public:
     }
     void mouseDoubleClick(const juce::MouseEvent &e) override
     {
-        if (e.mods.isPopupMenu())
+        if (isMenuTrigger(e))
             return;
         auto *q = param();
         q->beginChangeGesture();
@@ -220,7 +221,7 @@ public:
     }
     void mouseDown(const juce::MouseEvent &e) override
     {
-        if (e.mods.isPopupMenu()) {
+        if (isMenuTrigger(e)) {
             panel.proc.midiCc.showMenu(q->paramID, *this);
             return;
         }
@@ -230,12 +231,12 @@ public:
     }
     void mouseDrag(const juce::MouseEvent &e) override
     {
-        if (!e.mods.isPopupMenu())
+        if (!isMenuTrigger(e))
             q->setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, start - (float)e.getDistanceFromDragStartY() / 220.0f));
     }
     void mouseUp(const juce::MouseEvent &e) override
     {
-        if (!e.mods.isPopupMenu())
+        if (!isMenuTrigger(e))
             q->endChangeGesture();
         repaint();
     }
@@ -285,7 +286,7 @@ public:
     }
     void mouseDown(const juce::MouseEvent &e) override
     {
-        right = e.mods.isPopupMenu();
+        right = isMenuTrigger(e);
         if (right) {
             if (onMenu)
                 onMenu(*this);

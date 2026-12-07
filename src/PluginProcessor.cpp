@@ -124,16 +124,23 @@ void Am08Processor::command(Cmd c, int v)
 /* ------------------------------------------------------------------------------- programs --- */
 void Am08Processor::applyProgram(int part, const Program &p, bool toHost)
 {
+    Program kept = p;
+    for (int i = 0; i < NPATCH; i++) {
+        const int idx = partParam(part, i);
+        if (midiCc.isLocked(params[idx]->paramID))
+            kept.p[i] = (int16_t)value(idx);
+    }
     {
         juce::SpinLock::ScopedLockType lock(progLock);
-        pending[part] = p;
-        live[part] = p;
+        pending[part] = kept;
+        live[part] = kept;
     }
     pendingSet[part].store(true);
     if (toHost)
         for (int i = 0; i < NPATCH; i++) {
             auto *q = params[partParam(part, i)];
-            q->setValueNotifyingHost(q->convertTo0to1((float)p.p[i]));
+            if (!midiCc.isLocked(q->paramID))
+                q->setValueNotifyingHost(q->convertTo0to1((float)kept.p[i]));
         }
 }
 
@@ -203,7 +210,8 @@ void Am08Processor::recallPreset(int i)
                 break;
             }
     }
-    setValue(perfParam(KEY_MODE), pr.keyMode);
+    if (!midiCc.isLocked(params[perfParam(KEY_MODE)]->paramID))
+        setValue(perfParam(KEY_MODE), pr.keyMode);
 }
 
 void Am08Processor::storePreset(int i)
@@ -460,6 +468,11 @@ void Am08Processor::programChange(int pc)
             return;
         p = userPrograms[(size_t)(index - NFACTORY)];
     }
+    for (int i = 0; i < NPATCH; i++) {
+        const int idx = partParam(part, i);
+        if (midiCc.isLocked(params[idx]->paramID))
+            p.p[i] = (int16_t)value(idx);
+    }
     engine.setPatch(part, p);                    // the sound changes at this sample
     for (int i = 0; i < NPATCH; i++)
         sent[partParam(part, i)] = p.p[i];
@@ -639,6 +652,7 @@ void Am08Processor::setStateInformation(const void *data, int sizeInBytes)
     auto state = juce::ValueTree::fromXml(*xml);
     midiCc.restoreState(state);
     state.removeChild(state.getChildWithName("MidiCcMappings"), nullptr);
+    state.removeChild(state.getChildWithName("LockedParams"), nullptr);
     program[UPPER] = juce::jlimit(0, juce::jmax(0, programCount() - 1), (int)state.getProperty("upperProgram", 0));
     program[LOWER] = juce::jlimit(0, juce::jmax(0, programCount() - 1), (int)state.getProperty("lowerProgram", 0));
     editPart = juce::jlimit(0, NPART - 1, (int)state.getProperty("editPart", UPPER));
