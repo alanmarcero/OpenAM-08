@@ -3,6 +3,10 @@
 The newest first. To release a new version: raise the number in VERSION, put its notes here under
 "## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
+## 0.3.2
+- Unify parameter locking across every parameter under a single Right/Alt-click `Lock Param` menu item.
+- Add CC Assignment and Value submenus to control right-click menus.
+
 ## 0.3.1
 - Factory presets: tune off-frequency patches in `patches/` and `dsp/FactoryData.inc` so all 64 factory patches play exact concert pitch (or exact fifth above root). Fixed wrong `OSC2 RANGE` intervals on `1-1` (-11 st -> -12 st), `7-8` (-7 st -> +7 st), and `8-2` (+2 st -> 0 st), centered 5 solo-VCO-2 patches to 0 cents, and tightened heavy two-oscillator detuning on 31 patches to ~6.6 cents (paired with the exponential cross-modulation mean-frequency compensation in `Engine.cpp` so `1-1` and `6-5` stay on concert pitch).
 
