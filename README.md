@@ -19,6 +19,7 @@ All plugins in this collection are in beta. The Windows build is the main releas
 - Dedicated UNISON section with variable voice count (2 to 24 voices, default 4), live detune (0 to 50 cents half-spread), POLY unison mode (chords with full unison stacks across WHOLE/DUAL/SPLIT), and constant-power stereo pan spread (0 to 100%) with RMS gain compensation.
 - Arpeggiator (up, down, up/down, random; 1 to 4 octaves; rate) and 16-step sequencer with 16 patterns (on/off/tied steps, note, velocity, gate time, scale, last step, step order, off steps, shuffle), synced to DAW host tempo or internal TEMPO.
 - Onboard effects: JUNO-106 chorus (I, II, I+II), CE-1 chorus with INTENSITY, and JP-08 delay (LEVEL, TIME, FEEDBACK).
+- Jupiter-8-inspired 61-key onscreen keyboard (C2-C7) with `BENDER / MOD` spring-return PITCH wheel and latching MOD wheel synced with the upper C1/C2 touch ribbons and incoming MIDI.
 - Starts with the JP-08 MIDI CC chart mapped to UPPER (CC 74 VCF CUTOFF, CC 71 RESONANCE, and the full chart), plus right-click or Alt-click on any control for Lock Param, CC Assignment, and Value submenus.
 
 ## Screenshots

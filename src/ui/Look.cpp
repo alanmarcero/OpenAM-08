@@ -937,4 +937,135 @@ void drawEnvelope(Graphics &g, Rectangle<float> r, bool inverted)
     g.setColour(col::legend);
     g.strokePath(p, PathStrokeType(dim::line, PathStrokeType::mitered, PathStrokeType::butt));
 }
+
+void drawKeyboardDeck(Graphics &g, Rectangle<float> deck, Rectangle<float> pitchSlot, Rectangle<float> modSlot,
+                      Rectangle<float> kbWell)
+{
+    // Satin-black Jupiter-8 lower deck matching the upper JP-08 metal finish
+    g.setGradientFill(ColourGradient(col::face.brighter(0.05f), deck.getX(), deck.getY(), Colour(0xff08080a), deck.getX(), deck.getBottom(), false));
+    g.fillRect(deck);
+    fillTexture(g, deck, TX_FACE);
+
+    // Subtle recessed seam under the upper JP-08 front lip
+    g.setColour(Colours::black.withAlpha(0.75f));
+    g.fillRect(deck.withHeight(3.0f));
+    g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.5f), 0.0f, deck.getY() + 3.0f, Colours::transparentBlack, 0.0f, deck.getY() + 14.0f, false));
+    g.fillRect(deck.withTrimmedTop(3.0f).withHeight(11.0f));
+
+    // Side edges & lower chassis bezel lip
+    g.setColour(Colours::white.withAlpha(0.11f));
+    g.fillRect(deck.withWidth(1.4f));
+    g.setColour(Colours::black.withAlpha(0.55f));
+    g.fillRect(deck.withTrimmedLeft(deck.getWidth() - 1.6f));
+    g.setColour(Colours::white.withAlpha(0.18f));
+    g.fillRect(deck.withTop(deck.getBottom() - 2.0f).withHeight(1.2f));
+    g.setColour(Colours::black.withAlpha(0.75f));
+    g.fillRect(deck.withTop(deck.getBottom() - 0.8f));
+
+    // Jupiter-8 left-hand performance bay with signature orange dual-stripe header bar
+    drawHeader(g, {88.0f, deck.getY() + 14.0f, 236.0f, dim::band}, "BENDER / MOD");
+
+    // Crisp white Jupiter-8 tick ladders beside each wheel slot
+    auto drawWheelTicks = [&](Rectangle<float> s, bool centerMark) {
+        const float topY = s.getY() + 16.0f, botY = s.getBottom() - 16.0f;
+        for (int i = 0; i < 7; i++) {
+            const float y = topY + (botY - topY) * (float)i / 6.0f;
+            const bool mid = centerMark && i == 3;
+            const float len = mid ? 14.0f : 8.5f;
+            drawRule(g, {{s.getX() - 4.0f - len, y}, {s.getX() - 4.0f, y}}, mid ? dim::line : dim::thin);
+            drawRule(g, {{s.getRight() + 4.0f, y}, {s.getRight() + 4.0f + len, y}}, mid ? dim::line : dim::thin);
+        }
+    };
+    drawWheelTicks(pitchSlot, true);
+    drawWheelTicks(modSlot, false);
+
+    // Crisp Archivo legends below each wheel
+    const float labelY = pitchSlot.getBottom() + 13.0f;
+    drawText(g, "PITCH", pitchSlot.getCentreX(), labelY);
+    drawText(g, "MOD", modSlot.getCentreX(), labelY);
+
+    // Deep recessed keybed bezel
+    const auto kbFrame = kbWell.expanded(3.5f);
+    g.setColour(Colour(0xff040406));
+    g.fillRoundedRectangle(kbFrame, 4.0f);
+    g.setColour(Colours::white.withAlpha(0.13f));
+    g.fillRect(kbFrame.getX() + 3.0f, kbFrame.getBottom() - 1.2f, kbFrame.getWidth() - 6.0f, 1.2f);
+}
+
+void drawJp08Wheel(Graphics &g, Rectangle<float> slot, float value, bool isPitch, bool dragging)
+{
+    const float v = jlimit(0.0f, 1.0f, value);
+    const auto outer = slot.expanded(3.5f);
+
+    // Recessed satin-black bevel matching amui::drawSlot lighting
+    g.setColour(Colours::white.withAlpha(0.10f));
+    g.fillRoundedRectangle(outer.translated(0.8f, 1.2f), 5.0f);
+    g.setColour(Colour(0xff040406));
+    g.fillRoundedRectangle(outer, 5.0f);
+    g.setColour(Colour(0xff020203));
+    g.fillRoundedRectangle(slot, 3.8f);
+
+    {
+        Graphics::ScopedSaveState ss(g);
+        Path clip;
+        clip.addRoundedRectangle(slot.reduced(1.0f), 3.2f);
+        g.reduceClipRegion(clip);
+
+        const auto drum = slot.reduced(4.5f, 3.0f);
+        ColourGradient vert(Colour(0xff0c0d10), drum.getX(), drum.getY(), Colour(0xff0a0b0e), drum.getX(), drum.getBottom(), false);
+        vert.addColour(0.24, Colour(0xff25272e));
+        vert.addColour(0.48, Colour(0xff3a3d46));
+        vert.addColour(0.74, Colour(0xff1e2026));
+        g.setGradientFill(vert);
+        g.fillRoundedRectangle(drum, 3.0f);
+
+        ColourGradient horiz(Colours::white.withAlpha(0.11f), drum.getX(), drum.getCentreY(),
+                             Colours::black.withAlpha(0.45f), drum.getRight(), drum.getCentreY(), false);
+        horiz.addColour(0.24, Colours::white.withAlpha(0.02f));
+        horiz.addColour(0.76, Colours::black.withAlpha(0.16f));
+        g.setGradientFill(horiz);
+        g.fillRoundedRectangle(drum, 3.0f);
+
+        // Roland-style machined horizontal traction ribs rotating smoothly with wheel throw
+        const float travelAngle = (v - 0.5f) * 1.15f;
+        for (int i = -13; i <= 13; i++) {
+            const float a = (float)i * 0.11f - travelAngle;
+            if (std::abs(a) > 1.4f)
+                continue;
+            const float ry = drum.getCentreY() + std::sin(a) * drum.getHeight() * 0.48f;
+            const float cosA = std::cos(a);
+            g.setColour(Colours::black.withAlpha(0.48f * cosA));
+            g.fillRect(drum.getX() + 1.5f, ry, drum.getWidth() - 3.0f, 1.3f);
+            g.setColour(Colours::white.withAlpha(0.09f * cosA));
+            g.fillRect(drum.getX() + 1.5f, ry + 1.3f, drum.getWidth() - 3.0f, 0.9f);
+        }
+
+        // Concave thumb scoop with glowing Jupiter-8 amber-orange light-pipe index bar
+        const float pipeY = drum.getBottom() - drum.getHeight() * (0.16f + 0.68f * v);
+        const auto scoop = Rectangle<float>(drum.getWidth() - 2.0f, 16.0f).withCentre({drum.getCentreX(), pipeY});
+        ColourGradient sGrad(Colour(0xff070709), scoop.getX(), scoop.getY(), Colour(0xff42454e), scoop.getX(), scoop.getBottom(), false);
+        sGrad.addColour(0.45, Colour(0xff131418));
+        g.setGradientFill(sGrad);
+        g.fillRoundedRectangle(scoop, 3.0f);
+
+        const float litStrength = dragging ? 1.0f : (isPitch ? 0.85f : 0.72f + 0.28f * v);
+        g.setGradientFill(ColourGradient(col::pipe.withAlpha(0.55f * litStrength), drum.getCentreX(), pipeY,
+                                         col::pipeHalo.withAlpha(0.0f), drum.getCentreX(), pipeY + 14.0f, true));
+        g.fillEllipse(Rectangle<float>(drum.getWidth() * 1.1f, 22.0f).withCentre({drum.getCentreX(), pipeY}));
+
+        const auto bar = Rectangle<float>(drum.getWidth() - 7.0f, 4.4f).withCentre({drum.getCentreX(), pipeY});
+        g.setColour(col::pipeRim);
+        g.fillRoundedRectangle(bar.expanded(0.8f), 2.2f);
+        g.setColour(col::pipe);
+        g.fillRoundedRectangle(bar, 1.6f);
+        g.setColour(col::pipeCore.withAlpha(0.95f * litStrength));
+        g.fillRoundedRectangle(bar.reduced(2.0f, 1.1f), 1.0f);
+
+        // Deep recessed top/bottom cylindrical shadow
+        g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.84f), 0.0f, slot.getY(), Colours::transparentBlack, 0.0f, slot.getY() + 26.0f, false));
+        g.fillRect(slot.withHeight(26.0f));
+        g.setGradientFill(ColourGradient(Colours::transparentBlack, 0.0f, slot.getBottom() - 26.0f, Colours::black.withAlpha(0.86f), 0.0f, slot.getBottom(), false));
+        g.fillRect(slot.withTop(slot.getBottom() - 26.0f));
+    }
+}
 } // namespace amui

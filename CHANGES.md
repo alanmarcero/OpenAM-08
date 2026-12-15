@@ -3,6 +3,9 @@
 The newest first. To release a new version: raise the number in VERSION, put its notes here under
 "## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
+## 0.4.0
+- Add Roland Jupiter-8-inspired lower keyboard deck (1920 x 1070) with 61-key onscreen keyboard (C2-C7) and `BENDER / MOD` section featuring illuminated amber light-pipe spring-return PITCH wheel and latching MOD wheel synced with the C1/C2 touch ribbons and incoming MIDI.
+
 ## 0.3.2
 - Unify parameter locking across every parameter under a single Right/Alt-click `Lock Param` menu item.
 - Add CC Assignment and Value submenus to control right-click menus.

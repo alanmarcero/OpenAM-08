@@ -449,8 +449,11 @@ void Am08Processor::handleMidi(const juce::MidiMessage &m)
     }
     if (m.isNoteOff())
         engine.noteOff(m.getNoteNumber());
-    if (m.isPitchWheel())
-        engine.bend((float)(m.getPitchWheelValue() - 8192) / 8192.0f);
+    if (m.isPitchWheel()) {
+        const float bend = (float)(m.getPitchWheelValue() - 8192) / 8192.0f;
+        engine.bend(bend);
+        pitchBendNow.store(bend, std::memory_order_relaxed);
+    }
     if (m.isSustainPedalOn() || m.isSustainPedalOff())
         engine.sustain(m.isSustainPedalOn());
     if (m.isAllNotesOff() || m.isAllSoundOff())
@@ -462,7 +465,12 @@ void Am08Processor::handleMidi(const juce::MidiMessage &m)
     switch (m.getControllerNumber()) {
     case 0: bankMsb = m.getControllerValue(); break;
     case 32: bankLsb = m.getControllerValue(); break;
-    case 1: engine.modWheel((float)m.getControllerValue() / 127.0f); break;
+    case 1: {
+        const float mw = (float)m.getControllerValue() / 127.0f;
+        engine.modWheel(mw);
+        modWheelNow.store(mw, std::memory_order_relaxed);
+        break;
+    }
     default: break;
     }
 }
@@ -552,8 +560,10 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
         int s1, n1, s2, n2;
         fifo.prepareToRead(fifo.getNumReady(), s1, n1, s2, n2);
         for (int i = 0; i < n1 + n2; i++)
-            if (cmds[(size_t)(i < n1 ? s1 + i : s2 + i - n1)].c == C_PANIC)
+            if (cmds[(size_t)(i < n1 ? s1 + i : s2 + i - n1)].c == C_PANIC) {
                 engine.panic();
+                keyboardState.allNotesOff(0);
+            }
         fifo.finishedRead(n1 + n2);
     }
 
@@ -571,6 +581,7 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
     engine.host(playing, ppq, bpm);
 
     uiMidi.removeNextBlockOfMessages(midi, n);
+    keyboardState.processNextMidiBuffer(midi, 0, n, true);
     int done = 0;
     for (const auto meta : midi) {
         const int at = juce::jlimit(0, n, meta.samplePosition);
