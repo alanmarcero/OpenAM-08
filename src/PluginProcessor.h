@@ -9,13 +9,14 @@
 #include <atomic>
 #include "Engine.h"
 #include "Presets.h"
+#include "suite/LastSessionState.h"
 #include "suite/MidiCcMapping.h"
 
 class Am08Processor : public juce::AudioProcessor, private juce::Timer
 {
 public:
     Am08Processor();
-    ~Am08Processor() override = default;
+    ~Am08Processor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -90,6 +91,8 @@ public:
     juce::String importBackup(const juce::Array<juce::File> &files);
     am::Program currentProgram(int part) const;      // includes unsaved edits
     bool edited(int part) const;
+    void markSessionStateDirty() noexcept { lastSession.markDirty(); }
+    suite::LastSessionState &lastSessionForTesting() noexcept { return lastSession; }
 
 private:
     am::Engine engine;
@@ -124,6 +127,8 @@ private:
     void applyProgram(int part, const am::Program &p, bool toHost);
     const am::Program *storedProgram(int index) const;
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+
+    suite::LastSessionState lastSession{*this, "OpenAM-08"};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Am08Processor)
 };

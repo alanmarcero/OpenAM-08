@@ -1199,6 +1199,7 @@ void Panel::build()
             return;
         }
         proc.editPart = proc.editPart.load() == UPPER ? LOWER : UPPER;
+        proc.markSessionStateDirty();
         bank = proc.partProgram(proc.editPart.load()) / 8;
         message(proc.editPart.load() == UPPER ? "UPPER PART" : "LOWER PART");
     }, [this] { return proc.editPart.load() == LOWER; });
@@ -1312,4 +1313,5 @@ void Am08Editor::resized()
     proc.uiScale = s;
     proc.uiScaleSet = true;
     winsize::remember("OpenAM-08", (double)s);
+    proc.markSessionStateDirty();
 }
