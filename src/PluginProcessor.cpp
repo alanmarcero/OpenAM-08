@@ -99,7 +99,14 @@ Am08Processor::Am08Processor()
     loadUserPrograms();
     applyProgram(UPPER, FACTORY[0], true);
     applyProgram(LOWER, FACTORY[0], true);
+    lastSession.initialize();
     startTimerHz(30);
+}
+
+Am08Processor::~Am08Processor()
+{
+    stopTimer();
+    lastSession.shutdown();
 }
 
 int Am08Processor::value(int p) const { return (int)std::lround(midiCc.valueFor(raw[p])); }
@@ -160,7 +167,8 @@ void Am08Processor::selectProgram(int part, int index)
         return;
     program[part] = index;
     applyProgram(part, *p, true);
-    updateHostDisplay(ChangeDetails().withProgramChanged(true));
+    updateHostDisplay(ChangeDetails().withProgramChanged(true).withNonParameterStateChanged(true));
+    lastSession.markDirty();
 }
 
 const juce::String Am08Processor::getProgramName(int index)
@@ -219,6 +227,8 @@ void Am08Processor::storePreset(int i)
     const int mode = value(perfParam(KEY_MODE));
     presets[(size_t)juce::jlimit(0, NPRESET - 1, i)] = {getProgramName(program[UPPER]),
                                                           mode == KM_WHOLE ? juce::String() : getProgramName(program[LOWER]), mode};
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    lastSession.markDirty();
 }
 
 Pattern Am08Processor::pattern(int i) const
@@ -234,6 +244,8 @@ void Am08Processor::setPattern(int i, const Pattern &p)
         patterns[(size_t)juce::jlimit(0, NPATTERN - 1, i)] = p;
     }
     patternsChanged.fetch_add(1);
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    lastSession.markDirty();
 }
 
 // ------------------------------------------------------------------------------- the patch folder ---
@@ -622,50 +634,65 @@ void Am08Processor::getStateInformation(juce::MemoryBlock &destData)
 
 void Am08Processor::setStateInformation(const void *data, int sizeInBytes)
 {
+    if (lastSession.shouldIgnoreIncomingState())
+        return;
+
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
     if (!xml || !xml->hasTagName(apvts.state.getType()))
         return;
-    Program parts[NPART];
-    bool hasPatch[NPART] = {false, false};
-    for (int part = 0; part < NPART; part++)
-        if (auto *pg = xml->getChildByName(part == UPPER ? "UPPER" : "LOWER")) {
-            std::snprintf(parts[part].name, NAME_LEN, "%s", pg->getStringAttribute("name").substring(0, NAME_LEN - 1).toRawUTF8());
-            const auto text = pg->getAllSubText().toStdString();
-            hasPatch[part] = patchParse(text.data(), text.size(), parts[part]);
-            xml->removeChildElement(pg, true);
+
+    {
+        auto suppressDirty = lastSession.suppressMarkingDirty();
+
+        Program parts[NPART];
+        bool hasPatch[NPART] = {false, false};
+        for (int part = 0; part < NPART; part++)
+            if (auto *pg = xml->getChildByName(part == UPPER ? "UPPER" : "LOWER")) {
+                std::snprintf(parts[part].name, NAME_LEN, "%s", pg->getStringAttribute("name").substring(0, NAME_LEN - 1).toRawUTF8());
+                const auto text = pg->getAllSubText().toStdString();
+                hasPatch[part] = patchParse(text.data(), text.size(), parts[part]);
+                xml->removeChildElement(pg, true);
+            }
+        int pi = 0, ti = 0;
+        while (auto *e = xml->getChildByName("PRESET")) {
+            if (pi < NPRESET)
+                presets[(size_t)pi++] = {e->getStringAttribute("upper"), e->getStringAttribute("lower"),
+                                         juce::jlimit(0, NKEYMODE - 1, e->getIntAttribute("keyMode", KM_WHOLE))};
+            xml->removeChildElement(e, true);
         }
-    int pi = 0, ti = 0;
-    while (auto *e = xml->getChildByName("PRESET")) {
-        if (pi < NPRESET)
-            presets[(size_t)pi++] = {e->getStringAttribute("upper"), e->getStringAttribute("lower"),
-                                     juce::jlimit(0, NKEYMODE - 1, e->getIntAttribute("keyMode", KM_WHOLE))};
-        xml->removeChildElement(e, true);
+        while (auto *e = xml->getChildByName("PATTERN")) {
+            const auto text = e->getAllSubText().toStdString();
+            Pattern pt;
+            if (ti < NPATTERN && patternParse(text.data(), text.size(), pt)) {
+                {
+                    juce::SpinLock::ScopedLockType lock(progLock);
+                    patterns[(size_t)ti] = pt;
+                }
+                patternsChanged.fetch_add(1);
+            }
+            ti++;
+            xml->removeChildElement(e, true);
+        }
+        auto state = juce::ValueTree::fromXml(*xml);
+        midiCc.restoreState(state);
+        state.removeChild(state.getChildWithName("MidiCcMappings"), nullptr);
+        state.removeChild(state.getChildWithName("LockedParams"), nullptr);
+        program[UPPER] = juce::jlimit(0, juce::jmax(0, programCount() - 1), (int)state.getProperty("upperProgram", 0));
+        program[LOWER] = juce::jlimit(0, juce::jmax(0, programCount() - 1), (int)state.getProperty("lowerProgram", 0));
+        editPart = juce::jlimit(0, NPART - 1, (int)state.getProperty("editPart", UPPER));
+        uiScale = (float)(double)state.getProperty("uiScale", 0.75);
+        uiScaleSet = (bool)state.getProperty("uiScaleSet", false);
+        apvts.replaceState(state);
+        for (int part = 0; part < NPART; part++) {
+            if (!hasPatch[part])
+                continue;
+            for (int i = 0; i < NPATCH; i++)         // the state holds the values; the patch holds the names
+                parts[part].p[i] = (int16_t)value(partParam(part, i));
+            applyProgram(part, parts[part], false);
+        }
     }
-    while (auto *e = xml->getChildByName("PATTERN")) {
-        const auto text = e->getAllSubText().toStdString();
-        Pattern pt;
-        if (ti < NPATTERN && patternParse(text.data(), text.size(), pt))
-            setPattern(ti, pt);
-        ti++;
-        xml->removeChildElement(e, true);
-    }
-    auto state = juce::ValueTree::fromXml(*xml);
-    midiCc.restoreState(state);
-    state.removeChild(state.getChildWithName("MidiCcMappings"), nullptr);
-    state.removeChild(state.getChildWithName("LockedParams"), nullptr);
-    program[UPPER] = juce::jlimit(0, juce::jmax(0, programCount() - 1), (int)state.getProperty("upperProgram", 0));
-    program[LOWER] = juce::jlimit(0, juce::jmax(0, programCount() - 1), (int)state.getProperty("lowerProgram", 0));
-    editPart = juce::jlimit(0, NPART - 1, (int)state.getProperty("editPart", UPPER));
-    uiScale = (float)(double)state.getProperty("uiScale", 0.75);
-    uiScaleSet = (bool)state.getProperty("uiScaleSet", false);
-    apvts.replaceState(state);
-    for (int part = 0; part < NPART; part++) {
-        if (!hasPatch[part])
-            continue;
-        for (int i = 0; i < NPATCH; i++)         // the state holds the values; the patch holds the names
-            parts[part].p[i] = (int16_t)value(partParam(part, i));
-        applyProgram(part, parts[part], false);
-    }
+
+    lastSession.onExternalStateRestored();
 }
 
 juce::AudioProcessorEditor *Am08Processor::createEditor() { return new Am08Editor(*this); }

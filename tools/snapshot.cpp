@@ -216,6 +216,24 @@ int main(int argc, char **argv)
         check(n == 21 && moved == n, "every fader moves its parameter");
     }
     ed.reset();
+    {
+        const auto stateFile = juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("openam-08-last-session-test.bin");
+        stateFile.deleteFile();
+        const int uCutoff = am::partParam(am::UPPER, am::CUTOFF);
+        {
+            Am08Processor p1;
+            p1.lastSessionForTesting().enableForTesting(stateFile);
+            p1.setCurrentProgram(19);
+            p1.setValue(uCutoff, 111);
+        }
+        Am08Processor p2;
+        p2.lastSessionForTesting().enableForTesting(stateFile);
+        check(stateFile.existsAsFile() && p2.getCurrentProgram() == 19
+                  && p2.value(uCutoff) == 111,
+              "LastSessionState recalls patch and VCF cutoff edit across restart");
+        stateFile.deleteFile();
+    }
     sizeFile.deleteFile();
     if (sizeSaved)
         sizeFile.replaceWithText(savedSize);
