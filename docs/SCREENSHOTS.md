@@ -1,6 +1,6 @@
 # Native OpenAM-08 editor
 
-The editor renders at 1920 x 800 (1:1 scale) and resizes freely in the host. These captures come directly from `OpenAm08Shot` running the JUCE editor.
+The editor renders at 1920 x 1070 (1:1 scale) and resizes freely in the host. These captures come directly from `OpenAm08Shot` running the JUCE editor.
 
 ![OpenAM-08 factory default panel](screenshots/preview.png)
 

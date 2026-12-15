@@ -75,7 +75,9 @@ public:
     std::atomic<uint32_t> noteCount{0};
     std::atomic<bool> beatLed{false};
     std::atomic<float> bpmNow{120.0f}, lfoNow[am::NPART];
-    juce::MidiMessageCollector uiMidi;               // the ribbons' pitch bend and modulation, as MIDI
+    std::atomic<float> pitchBendNow{0.0f}, modWheelNow{0.0f};
+    juce::MidiKeyboardState keyboardState;
+    juce::MidiMessageCollector uiMidi;               // the ribbons' and wheels' pitch bend and modulation, as MIDI
     std::atomic<float> uiScale{0.75f};
     std::atomic<bool> uiScaleSet{false};
 

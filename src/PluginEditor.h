@@ -13,7 +13,7 @@
 class Am08Panel : public juce::Component, private juce::Timer
 {
 public:
-    static constexpr int W = 1920, H = 800;
+    static constexpr int W = 1920, H = 1070;
     explicit Am08Panel(Am08Processor &);
     ~Am08Panel() override;
     void paint(juce::Graphics &) override;

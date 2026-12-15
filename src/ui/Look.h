@@ -100,4 +100,8 @@ enum Icon { IC_SINE, IC_TRI, IC_SAW, IC_RSAW, IC_SQUARE, IC_PULSE, IC_NOISE };
 void drawWaveIcon(juce::Graphics &, juce::Rectangle<float> r, int shape);
 // ENV-1 POLARITY's envelope, upright or inverted.
 void drawEnvelope(juce::Graphics &, juce::Rectangle<float> r, bool inverted);
+// Lower Jupiter-8 keyboard deck surround and Roland-style pitch/mod wheels with amber light-pipe indicators.
+void drawKeyboardDeck(juce::Graphics &, juce::Rectangle<float> deck, juce::Rectangle<float> pitchSlot,
+                      juce::Rectangle<float> modSlot, juce::Rectangle<float> kbWell);
+void drawJp08Wheel(juce::Graphics &, juce::Rectangle<float> slot, float value, bool isPitch, bool dragging);
 } // namespace amui
