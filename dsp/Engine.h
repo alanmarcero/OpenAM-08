@@ -24,17 +24,43 @@ public:
     void setParam(int p, int v);
     int param(int p) const { return P[p]; }
 
-    void noteOn(int note, int velocity);
-    void noteOff(int note);
+    void noteOn(int note, int velocity, int channel = 1);
+    void noteOff(int note, int channel = 1);
     void bend(float v);                              // -1..1, from the C1 ribbon or the pitch wheel
     void modWheel(float v);                          // 0..1, from the C2 ribbon or the mod wheel
     void sustain(bool on);
+    void channelPressure(float v01);
+    void polyAftertouch(int note, float v01);
+    void mpePitchBend(int channel, float normNeg1To1);
+    void mpeSlide(int channel, float v01);
+    void mpePressure(int channel, float v01);
+    void setMpeConfig(bool enabled, float bendRangeSemitones = 48.0f);
+    void setMasterTuneCents(float cents);
+    void setTuningCents(const float *cents128);
+    void setVintageDriftScale(float scale0To2);
+    void setStereoVoiceSpread(float spread01);
+    void setPolyphonyLimitOverride(int limit);
+    void setVoiceStealMode(int mode);
+    void setPitchBendRangeOverride(int semitones);
+    void setQualityOverride(int osFactor);
+    void resetControllers();
     void allOff();
     void panic();
     // HOST SYNC follows the host's position and tempo.
     void host(bool playing, double ppq, double bpm);
 
     void render(float *L, float *R, int n);
+    void renderMulti(float *L, float *R, float *upL, float *upR, float *loL, float *loR, int n);
+
+    struct MidiOutEvent {
+        int sampleOffset = 0;
+        int note = 0;
+        int velocity = 100;
+        bool noteOn = false;
+    };
+    void beginRenderBlock() { midiOutCount = 0; blockRenderPos = 0; }
+    int midiOutEventsCount() const { return midiOutCount; }
+    const MidiOutEvent *midiOutEvents() const { return midiOutBuf; }
 
     void setPattern(int i, const Pattern &p);
     const Pattern &pattern(int i) const { return pats[i]; }
@@ -74,6 +100,12 @@ private:
         int driftN = 0;
         uint32_t seed = 1, age = 0;
         float level = 0.0f;
+        int midiCh = 1;
+        float polyAt = 0.0f;
+        float mpeBend = 0.0f;
+        float mpeSlide = 0.0f;
+        float mpePress = 0.0f;
+        float spreadPan = 0.0f;
     };
     struct Held {
         int16_t key;                                 // a MIDI key or K_LINE
@@ -123,6 +155,25 @@ private:
     Chorus chorus;
     Delay delay;
     float dcL = 0, dcR = 0, dcxL = 0, dcxR = 0, dcK = 0.999f;
+    float chPressureV = 0.0f;
+    bool mpeOn = false;
+    float mpeBendSemi = 48.0f;
+    float mpeChBend[16] = {};
+    float mpeChSlide[16] = {};
+    float mpeChPress[16] = {};
+    int curNoteCh = 1;
+    float masterTuneCents = 0.0f;
+    float tuningCents[128] = {};
+    float vintageDriftScale = 1.0f;
+    float stereoVoiceSpread = 0.0f;
+    int polyLimitOverride = 0;
+    int voiceStealMode = 0;
+    int bendRangeOverride = 0;
+    int qualityOverride = 0;
+    MidiOutEvent midiOutBuf[64] = {};
+    int midiOutCount = 0;
+    int blockRenderPos = 0;
+    void pushMidiOut(int note, int vel, bool on);
 
     void keyDown(int note, int vel);
     void keyUp(int note);
