@@ -1,72 +1,75 @@
 # OpenAM-08
 
-A polysynth in the spirit of the Roland JP-08, the Boutique Jupiter-8, mounted on a rack front with a backlit LCD. It
-comes pre-loaded with Alan Marcero's JP-08 patch bank (64 patches, 8 patch presets and 16 sequencer patterns) and loads
-the JP-08's own backup files (.PRM).
+Clean-room bi-timbral polysynth plugin modeled on the Roland JP-08 (Boutique Jupiter-8) mounted on a rack faceplate with a backlit dot-matrix LCD. It comes pre-loaded with Alan Marcero's JP-08 bank (64 patches, 8 patch presets, and 16 sequencer patterns), requires no proprietary firmware or ROM files, and loads and writes native JP-08 `.PRM` backup files.
 
-![OpenAM-08 editor](docs/screenshots/preview.png)
+Unofficial project: not made, endorsed, or supported by Roland Corporation. Knob curves, envelope times, cutoff range, and VCA curve come from decoded JP-08 tables in [enorrmann/roland-plugout-reveng](https://github.com/enorrmann/roland-plugout-reveng) (MIT).
 
-[Download the latest release](https://github.com/alanmarcero/OpenAM08-releases/releases/latest) · [Install with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest)
+![OpenAM-08 front panel](docs/screenshots/preview.png)
 
-## Beta
+[Download the latest release](https://github.com/alanmarcero/OpenAM-08-releases/releases/latest) | [Install with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
 
-All of these plugins are in beta. The macOS and Linux builds are not up to date, so the Windows build is the one to use for now. A plugin can change dramatically from one release to the next, but the goal is for each one to keep getting better.
+## Beta status
 
-Unofficial: not made, endorsed or supported by Roland. The JP-08's knob curves,
-envelope times, cutoff range and VCA curve come from its firmware's tables as decoded in
-[enorrmann/roland-plugout-reveng](https://github.com/enorrmann/roland-plugout-reveng) (MIT).
+All plugins in this collection are in beta. The Windows build is the main release target for now; macOS and Linux builds may lag behind. Behavior and layout can change between releases as the engine improves.
 
-[See the illuminated panel capture and snapshot instructions.](docs/SCREENSHOTS.md)
+## Features
 
-## What it has
+- Dual-VCO JP-08 voice engine: VCO-1 (sine, triangle, sawtooth, pulse, square, noise; 64' to 2'; CROSS MOD from VCO-2), VCO-2 (sine, sawtooth, pulse plus LOW FREQ modes; semitone range 64' to 2'; TUNE; hard SYNC), VCO Modulator (LFO and ENV-1 to VCO-1, VCO-2, or both; manual/LFO/ENV-1 pulse width), SOURCE MIX, HPF, self-oscillating 4-pole VCF (-24 or -12 dB; ENV-1 or ENV-2, LFO MOD, KEY FOLLOW), VCA (LEVEL, 4-step LFO MOD), two ADSRs (ENV-1 polarity; key follow on either or both), and 6-waveform LFO with DELAY TIME.
+- Two independent parts (UPPER and LOWER) playable in WHOLE, DUAL, or SPLIT mode, with POLY1, POLY2, SOLO, and UNISON assign modes and 4 to 24 voices (steps of 4 via MENU; split evenly across parts in DUAL and SPLIT).
+- Dedicated UNISON section with variable voice count (2 to 24 voices, default 4), live detune (0 to 50 cents half-spread), POLY unison mode (chords with full unison stacks across WHOLE/DUAL/SPLIT), and constant-power stereo pan spread (0 to 100%) with RMS gain compensation.
+- Arpeggiator (up, down, up/down, random; 1 to 4 octaves; rate) and 16-step sequencer with 16 patterns (on/off/tied steps, note, velocity, gate time, scale, last step, step order, off steps, shuffle), synced to DAW host tempo or internal TEMPO.
+- Onboard effects: JUNO-106 chorus (I, II, I+II), CE-1 chorus with INTENSITY, and JP-08 delay (LEVEL, TIME, FEEDBACK).
+- Starts with the JP-08 MIDI CC chart mapped to UPPER (CC 74 VCF CUTOFF, CC 71 RESONANCE, and the full chart), plus right-click or Alt-click on any control for Lock Param, CC Assignment, and Value submenus.
 
-- The JP-08's voice, one per note: VCO-1 (sine, triangle, sawtooth, pulse, square, noise; RANGE 64' to 2'; CROSS MOD,
-  VCO-2 bending its frequency), VCO-2 (sine, sawtooth, pulse, each also at LOW FREQ; RANGE in semitones from 64' to
-  2'; TUNE; SYNC), the VCO modulator (the LFO and ENV-1 into VCO-1, VCO-2 or both; PULSE WIDTH by hand, by the LFO or
-  by ENV-1), SOURCE MIX, the HPF, a self-oscillating 4-pole VCF (-24 or -12 dB; ENV-1 or ENV-2, LFO MOD, KEY FOLLOW),
-  the VCA (LEVEL, LFO MOD in four steps) and two ADSRs (ENV-1 with its polarity; key follow on either or both).
-- The LFO: sine, triangle, sawtooth, square, random and noise, with DELAY TIME.
-- Two parts, UPPER and LOWER, each with its own patch. WHOLE plays UPPER, DUAL layers both, SPLIT puts LOWER under the
-  split point. UPPER/LOWER picks the part the panel edits.
-- The assign modes POLY1, POLY2, SOLO and UNISON, portamento and bend range, as a JP-08 patch stores them. 24 voices;
-  MENU sets 4 to 24 in fours (the JP-08 has 4). DUAL and SPLIT give each part half.
-- An arpeggio (up, down, up and down, random; one to four octaves; its rate) and the JP-08's 16-step sequencer with its
-  16 patterns (steps on, off or tied; note, velocity, gate time; scale, last step, step order, off steps, shuffle).
-  Both follow the DAW's tempo with HOST on, else TEMPO.
-- A JUNO-106 chorus (I, II, I+II), a CE-1 chorus with its INTENSITY, and the JP-08's delay (LEVEL, TIME, FEEDBACK).
-- MIDI CC mapping as in the Open plugins: right-click any control and pick a controller. It moves the sound without
-  touching the host's automation, and the mapping is saved with the project. A new instance starts with the JP-08's own
-  control change numbers on the UPPER part (CC 74 VCF CUTOFF, CC 71 RESONANCE and the rest of its MIDI chart).
+## Screenshots
 
-## Patches
+Illuminated panel with DUAL mode, HOLD, arpeggio, JUNO-106 chorus, and touched VCF CUTOFF on the dot-matrix LCD:
 
-- The factory bank is the 64 patches in `patches/` (JP08_PATCH1.PRM to JP08_PATCH64.PRM), listed by slot as the JP-08
-  shows them: 1-1 to 8-8. The names stored in the files are not shown. `tools/make_factory.py` turns the 88 backup
-  files into `dsp/FactoryData.inc`.
-- PATCH PRESET 1-8 recall both parts and the key mode; held, they store them.
-- WRITE saves the edited part's sound as a JP-08 .PRM file in `Documents/OpenAM-08/Patches`.
-- IMPORT takes .PRM files, or a zip of a JP-08 BACKUP folder. Its patches land as a bank of their own; its patch
-  presets and patterns replace this instance's.
-- PREV and NEXT under the LCD step through every patch, across the banks and round from the last to 1-1; held, they
-  run on. The wheel over the LCD does the same. BANK - / BANK + and the keys 1-8 pick a patch in a bank, and a click on
-  the LCD lists every patch.
-- MIDI program change picks a patch for the part the panel edits: 0-63 are 1-1 to 8-8, your own patches follow from 64.
-  Bank select (CC 0 and 32) reaches past 128. The new sound starts at the program change itself.
-- SEQ turns the sixteen keys into the pattern's steps: a click switches a step, shift-click ties it to the next, and a
-  note played while a step key is held becomes its note. BANK - / BANK + pick the pattern, PLAY runs it.
+![OpenAM-08 illuminated front panel](docs/screenshots/lit.png)
 
-## Building
+See [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md) for deterministic snapshot generation instructions.
 
-```
+## Patches, presets, and sequencer patterns
+
+- The factory bank embeds Alan Marcero's 64 patches (`patches/JP08_PATCH1.PRM` through `JP08_PATCH64.PRM`), numbered 1-1 through 8-8, alongside 8 patch presets and 16 sequencer patterns. `tools/make_factory.py` compiles the 88 backup files into `dsp/FactoryData.inc`.
+- PATCH PRESET 1-8 recall both parts and key mode; holding a button stores them.
+- WRITE exports the edited part as a JP-08 `.PRM` file in `Documents/OpenAM-08/Patches`.
+- IMPORT loads `.PRM` files or a `.zip` of a JP-08 BACKUP folder (adding its patches as a bank and loading its patch presets and sequencer patterns).
+- PREV and NEXT (or mouse-wheel scrolling over the LCD) step through all patches; BANK - / BANK + and keys 1-8 jump directly; clicking the LCD opens the patch list. MIDI program change 0-63 selects factory slots 1-1 through 8-8, with user patches starting at 64 and bank select (CC 0 and CC 32) reaching past 127.
+- SEQ turns the 16 patch keys into pattern steps (click to toggle, shift-click to tie, play a MIDI note while holding a step to assign its pitch).
+
+## Building from source
+
+Requires CMake 3.22+ and a C11/C++17 compiler. Formats default to VST3 and Standalone, plus AU on macOS and LV2 on Linux. JUCE 8.0.9 is fetched from GitHub unless `-DOPENAM08_JUCE_DIR=/path/to/JUCE` is set.
+
+```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
-JUCE 8.0.9 comes from GitHub (or `-DOPENAM08_JUCE_DIR=/path/to/JUCE`).
 
-- Engine tests (no JUCE): `cmake -S tests -B build-tests && cmake --build build-tests && build-tests/engine_tests`
-- The panel as a picture, and the plugin driven as a host would: `-DOPENAM08_SNAPSHOT=ON`, then
-  `build/OpenAm08Shot_artefacts/Release/OpenAm08Shot docs/screenshots/preview.png 1 [program] [lit] [x y w h]`
+Standalone DSP unit tests (no JUCE required):
 
-## Licence
+```bash
+cmake -S tests -B build-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build-tests
+./build-tests/engine_tests
+```
 
-MPL-2.0 (LICENSE), as FAKE5. Fonts: Archivo and Michroma, SIL Open Font License (fonts/).
+Headless UI snapshot and host verification tool (`-DOPENAM08_SNAPSHOT=ON`):
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPENAM08_SNAPSHOT=ON
+cmake --build build --config Release --target OpenAm08Shot
+./build/OpenAm08Shot_artefacts/Release/OpenAm08Shot docs/screenshots/preview.png 1 0
+```
+
+## Documentation
+
+- [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md): panel captures and `OpenAm08Shot` usage
+- [CHANGES.md](CHANGES.md): version history
+
+## License
+
+Licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE), continuing from FAKE5. Bundled UI fonts (`Archivo` and `Michroma`) are licensed under the SIL Open Font License 1.1 (see `fonts/`).
+
+Roland, JP-08, Jupiter-8, JUNO-106, and CE-1 are trademarks of Roland Corporation and are used solely for factual reference.
