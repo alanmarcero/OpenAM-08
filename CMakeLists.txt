@@ -19,6 +19,7 @@ string(STRIP "${PLUGIN_VERSION}" PLUGIN_VERSION)
 project(OpenAM08 VERSION ${PLUGIN_VERSION} LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/OpenAMSuite.cmake)
 
 set(OPENAM08_JUCE_DIR "" CACHE PATH "a JUCE checkout (empty: from GitHub)")
 if(OPENAM08_JUCE_DIR)
@@ -50,7 +51,7 @@ juce_add_plugin(OpenAm08
     FORMATS ${OPENAM08_FORMATS}
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
-    NEEDS_MIDI_OUTPUT FALSE
+    NEEDS_MIDI_OUTPUT TRUE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE
@@ -91,6 +92,11 @@ target_link_libraries(OpenAm08 PRIVATE
     juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags)
 
+openam_configure_audio_drivers(OpenAm08)
+openam_attach_low_latency_standalone(OpenAm08 "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")
+openam_add_clap_target(OpenAm08 "com.alanmarcero.openam08" instrument synthesizer poly)
+openam_sign_macos_bundles(OpenAm08)
+
 # The snapshot tool and its checks (tools/snapshot.cpp): -DOPENAM08_SNAPSHOT=ON
 option(OPENAM08_SNAPSHOT "build OpenAm08Shot, the editor's picture" OFF)
 if(OPENAM08_SNAPSHOT)
@@ -101,4 +107,13 @@ if(OPENAM08_SNAPSHOT)
         AM_PATCH_DIR="${CMAKE_CURRENT_SOURCE_DIR}/patches"
         JucePlugin_Build_Standalone=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(OpenAm08Shot PRIVATE OpenAm08Data juce::juce_audio_utils juce::juce_recommended_config_flags)
+endif()
+
+enable_testing()
+add_executable(openam08_engine_tests tests/engine_tests.cpp dsp/Engine.cpp dsp/Params.cpp dsp/Presets.cpp dsp/Prm.cpp)
+target_include_directories(openam08_engine_tests PRIVATE dsp)
+target_compile_definitions(openam08_engine_tests PRIVATE _USE_MATH_DEFINES AM_PATCH_DIR="${CMAKE_CURRENT_SOURCE_DIR}/patches")
+add_test(NAME openam08_engine_tests COMMAND openam08_engine_tests)
+if(OPENAM08_SNAPSHOT)
+    add_test(NAME openam08_host_shot COMMAND OpenAm08Shot "${CMAKE_CURRENT_BINARY_DIR}/ctest_shot.png" 0.75 0)
 endif()

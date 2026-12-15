@@ -122,8 +122,81 @@ int main(int argc, char **argv)
         proc.recallPreset(0);
         proc.setValue(am::perfParam(am::KEY_MODE), am::KM_WHOLE);
     }
+    {
+        // Phase 0 regression: Master Volume CC bypass fixed, remapped CC 1 no double-trigger, CC 120/121/123, Layer A<->B, Undo/AB
+        proc.setCurrentProgram(0);
+        proc.midiCc.assignCc("volume", 7);
+        juce::MidiBuffer m;
+        m.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8)100), 0);
+        m.addEvent(juce::MidiMessage::controllerEvent(1, 7, 0), 0);
+        block(m); // ramps gain smoothly to 0 across the first block
+        float mutedPeak = 0.0f;
+        for (int b = 0; b < 3; ++b)
+            mutedPeak = juce::jmax(mutedPeak, block({}));
+        check(mutedPeak < 1e-5f && proc.midiCc.valueFor("volume") < 1e-5f,
+              "Master Volume MIDI CC 7 mutes audio via midiCc.valueFor(\"volume\")");
+        m.clear();
+        m.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 0);
+        block(m);
+        proc.midiCc.assignCc("volume", -1);
+        proc.command(Am08Processor::C_PANIC);
+        block({});
+
+        // Remapped CC 1 does not double-trigger mod wheel
+        proc.modWheelNow.store(0.0f);
+        proc.midiCc.assignCc("u_cutoff", 1);
+        m.clear();
+        m.addEvent(juce::MidiMessage::controllerEvent(1, 1, 0), 0);
+        block(m);
+        check(proc.modWheelNow.load() < 0.01f && proc.value(am::partParam(am::UPPER, am::CUTOFF)) == 0,
+              "remapped CC 1 moves mapped cutoff and does not double-trigger built-in mod wheel");
+        m.clear();
+        m.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 0);
+        block(m);
+        proc.midiCc.assignCc("u_cutoff", 74);
+
+        // CC 120 immediate silence
+        m.clear();
+        m.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8)120), 0);
+        block(m);
+        m.clear();
+        m.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
+        check(block(m) < 1e-4f, "CC 120 silences audio immediately via engine.panic()");
+
+        // Layer Upper <-> Lower copy & swap + Undo/AB/ExtendedSettings round-trip
+        proc.setValue(am::partParam(am::UPPER, am::CUTOFF), 210);
+        proc.setValue(am::partParam(am::LOWER, am::CUTOFF), 55);
+        proc.swapLayers();
+        check(proc.value(am::partParam(am::UPPER, am::CUTOFF)) == 55
+                  && proc.value(am::partParam(am::LOWER, am::CUTOFF)) == 210,
+              "swapLayers() exchanges Upper and Lower layers");
+        proc.copyLayer(am::LOWER, am::UPPER);
+        check(proc.value(am::partParam(am::UPPER, am::CUTOFF)) == 210, "copyLayer() copies Lower to Upper");
+
+        proc.copyAbSlot();
+        proc.setValue(am::partParam(am::UPPER, am::CUTOFF), 90);
+        check(proc.undo() && proc.value(am::partParam(am::UPPER, am::CUTOFF)) == 210, "Undo restores Upper cutoff");
+        check(proc.redo() && proc.value(am::partParam(am::UPPER, am::CUTOFF)) == 90, "Redo reapplies Upper cutoff");
+
+        auto ext = proc.extendedSettings();
+        ext.rt.ignoreProgramChange = true;
+        proc.applyExtendedSettings(ext);
+        juce::MemoryBlock st;
+        proc.getStateInformation(st);
+        Am08Processor restored;
+        restored.setStateInformation(st.getData(), (int)st.getSize());
+        check(restored.extendedSettings().rt.ignoreProgramChange, "ExtendedSettings round-trip through DAW state");
+        restored.selectAbSlot(1);
+        check(restored.value(am::partParam(am::UPPER, am::CUTOFF)) == 210, "A/B slot B survives DAW state round-trip");
+
+        ext.rt.ignoreProgramChange = false;
+        proc.applyExtendedSettings(ext);
+    }
     std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
-    ed->setSize((int)std::lround(Am08Panel::W * scale), (int)std::lround(Am08Panel::H * scale));
+    if (auto *amEd = dynamic_cast<Am08Editor *>(ed.get()))
+        ed->setSize((int)std::lround(Am08Panel::W * scale), amEd->totalHeightForScale(scale));
+    else
+        ed->setSize((int)std::lround(Am08Panel::W * scale), (int)std::lround(Am08Panel::H * scale));
     if (auto *panel = dynamic_cast<Am08Panel *>(ed->getChildComponent(0))) {
         const int last = proc.programCount() - 1;
         proc.setCurrentProgram(0);

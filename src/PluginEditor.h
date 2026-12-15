@@ -8,6 +8,9 @@
  * MENU holds the JP-08's SYSTEM and sequencer settings. */
 #pragma once
 #include "PluginProcessor.h"
+#include "suite/ExtendedSettingsDialog.h"
+#include "suite/PatchBrowserComponent.h"
+#include "suite/SuiteToolbar.h"
 #include "ui/Look.h"
 
 class Am08Panel : public juce::Component, private juce::Timer
@@ -39,6 +42,9 @@ public:
     void stepUp(int step);
     bool stepLit(int step) const;
     void stepKeys(juce::Component *key, int step, std::function<void()> down, std::function<void(bool)> up);
+    void setKeyboardDeckVisible(bool visible);
+    bool isKeyboardDeckVisible() const noexcept { return keyboardDeckVisible_; }
+    int visiblePanelHeight() const noexcept { return keyboardDeckVisible_ ? H : 800; }
     int bank = 0;
     bool seqMode = false;
     int heldStep = -1, shownStep = 0, lastPreset = -1;
@@ -79,6 +85,7 @@ private:
     juce::Image background;
     float backgroundScale = 0.0f;
     juce::Component *lcd = nullptr;
+    bool keyboardDeckVisible_ = true;
     int shownParam = -1, shownProgram = -1;
     double shownAt = -10.0;
     juce::String msg, shownLines[2];
@@ -86,17 +93,42 @@ private:
     template <class T, class... A> T *add(A &&...a);
 };
 
-class Am08Editor : public juce::AudioProcessorEditor
+class Am08Editor : public juce::AudioProcessorEditor,
+                   public juce::FileDragAndDropTarget,
+                   private juce::Timer
 {
 public:
+    static constexpr int kTopBarH = suite::SuiteToolbar::kBarHeight;
+    static constexpr int kBottomBarH = suite::HoverInfoBar::kBarHeight;
+
     explicit Am08Editor(Am08Processor &);
     ~Am08Editor() override;
+    void paint(juce::Graphics &) override;
     void resized() override;
+    bool keyPressed(const juce::KeyPress &key) override;
+    bool isInterestedInFileDrag(const juce::StringArray &files) override;
+    void filesDropped(const juce::StringArray &files, int x, int y) override;
+
+    int totalHeightForScale(float scale) const noexcept;
+    void applyScale(float scale);
+    void toggleBrowser();
+    void toggleSettings();
+    void toggleKeyboard();
 
 private:
+    void timerCallback() override;
+    void syncThemeAndChrome();
+    void updateHoverInfo();
+
     Am08Processor &proc;
     juce::SharedResourcePointer<amui::UiResources> resources;   // declared before the panel, so it outlives the panel
     Am08Panel panel;
+    std::unique_ptr<suite::SuiteToolbar> toolbar_;
+    suite::HoverInfoBar hoverBar_;
+    std::unique_ptr<suite::PatchBrowserComponent> browser_;
+    std::unique_ptr<suite::ExtendedSettingsDialog> settings_;
+    std::unique_ptr<juce::FileChooser> fileChooser_;
+    juce::TooltipWindow tooltips{nullptr, 700};
     bool sized = false;                          // resized() stores no scale before the constructor ends
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Am08Editor)
 };

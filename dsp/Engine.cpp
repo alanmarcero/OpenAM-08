@@ -264,11 +264,86 @@ void Engine::setPattern(int i, const Pattern &p)
 }
 
 /* ------------------------------------------------------------------- notes --- */
-void Engine::noteOn(int note, int velocity)
+void Engine::noteOn(int note, int velocity, int channel)
 {
+    curNoteCh = std::clamp(channel, 1, 16);
     keyDown(std::clamp(note, 0, 127), std::clamp(velocity, 1, 127));
 }
-void Engine::noteOff(int note) { keyUp(std::clamp(note, 0, 127)); }
+void Engine::noteOff(int note, int /*channel*/) { keyUp(std::clamp(note, 0, 127)); }
+
+void Engine::channelPressure(float v01) { chPressureV = clampf(v01, 0.0f, 1.0f); }
+void Engine::polyAftertouch(int note, float v01)
+{
+    const float v = clampf(v01, 0.0f, 1.0f);
+    for (auto &voice : V)
+        if (voice.note == note)
+            voice.polyAt = v;
+}
+void Engine::mpePitchBend(int channel, float normNeg1To1)
+{
+    const int idx = std::clamp(channel, 1, 16) - 1;
+    const float b = clampf(normNeg1To1, -1.0f, 1.0f);
+    mpeChBend[idx] = b;
+    for (auto &voice : V)
+        if (voice.midiCh == idx + 1)
+            voice.mpeBend = b;
+}
+void Engine::mpeSlide(int channel, float v01)
+{
+    const int idx = std::clamp(channel, 1, 16) - 1;
+    const float s = clampf(v01, 0.0f, 1.0f);
+    mpeChSlide[idx] = s;
+    for (auto &voice : V)
+        if (voice.midiCh == idx + 1)
+            voice.mpeSlide = s;
+}
+void Engine::mpePressure(int channel, float v01)
+{
+    const int idx = std::clamp(channel, 1, 16) - 1;
+    const float p = clampf(v01, 0.0f, 1.0f);
+    mpeChPress[idx] = p;
+    for (auto &voice : V)
+        if (voice.midiCh == idx + 1)
+            voice.mpePress = p;
+}
+void Engine::setMpeConfig(bool enabled, float bendRangeSemitones)
+{
+    mpeOn = enabled;
+    mpeBendSemi = clampf(bendRangeSemitones, 1.0f, 96.0f);
+}
+void Engine::setMasterTuneCents(float cents) { masterTuneCents = clampf(cents, -1200.0f, 1200.0f); }
+void Engine::setTuningCents(const float *cents128)
+{
+    if (!cents128) {
+        std::memset(tuningCents, 0, sizeof tuningCents);
+        return;
+    }
+    std::memcpy(tuningCents, cents128, sizeof tuningCents);
+}
+void Engine::setVintageDriftScale(float scale0To2) { vintageDriftScale = clampf(scale0To2, 0.0f, 2.5f); }
+void Engine::setStereoVoiceSpread(float spread01) { stereoVoiceSpread = clampf(spread01, 0.0f, 1.0f); }
+void Engine::setPolyphonyLimitOverride(int limit) { polyLimitOverride = std::clamp(limit, 0, MAXV); }
+void Engine::setVoiceStealMode(int mode) { voiceStealMode = std::clamp(mode, 0, 3); }
+void Engine::setPitchBendRangeOverride(int semitones) { bendRangeOverride = std::clamp(semitones, 0, 48); }
+void Engine::setQualityOverride(int osFactor) { qualityOverride = osFactor; }
+void Engine::resetControllers()
+{
+    bendV = bendS = 0.0f;
+    modV = modS = 0.0f;
+    chPressureV = 0.0f;
+    std::memset(mpeChBend, 0, sizeof mpeChBend);
+    std::memset(mpeChSlide, 0, sizeof mpeChSlide);
+    std::memset(mpeChPress, 0, sizeof mpeChPress);
+    for (auto &v : V)
+        v.polyAt = v.mpeBend = v.mpeSlide = v.mpePress = 0.0f;
+    sustain(false);
+}
+void Engine::pushMidiOut(int note, int vel, bool on)
+{
+    if (note < 0 || note > 127 || midiOutCount >= 64)
+        return;
+    midiOutBuf[midiOutCount++] = {blockRenderPos, note, std::clamp(vel, 1, 127), on};
+}
 
 int Engine::partsOf(int note, int *out) const
 {
@@ -291,14 +366,14 @@ bool Engine::arpOwns(int note) const
 
 void Engine::voiceRange(int part, int &first, int &count) const
 {
-    const int n = POLY_VOICES[P[perfParam(VOICES)]];
+    const int n = polyLimitOverride > 0 ? polyLimitOverride : POLY_VOICES[P[perfParam(VOICES)]];
     if (P[perfParam(KEY_MODE)] == KM_WHOLE) {
         first = 0;
         count = part == UPPER ? n : 0;
         return;
     }
     first = part == UPPER ? 0 : VOICE_POOL / 2;
-    count = n / 2;
+    count = std::max(1, n / 2);
 }
 
 void Engine::poolRange(int part, int &first, int &count) const
@@ -655,11 +730,29 @@ int Engine::freeVoice(int part, int note)
     }
     if (best >= 0)
         return best;
-    int oldest = first;
+    int victim = first;
+    if (voiceStealMode == 1) {
+        for (int i = first; i < first + count; i++)
+            if (V[i].level < V[victim].level)
+                victim = i;
+        return victim;
+    }
+    if (voiceStealMode == 2) {
+        for (int i = first; i < first + count; i++)
+            if (V[i].note < V[victim].note)
+                victim = i;
+        return victim;
+    }
+    if (voiceStealMode == 3) {
+        for (int i = first; i < first + count; i++)
+            if (V[i].note > V[victim].note)
+                victim = i;
+        return victim;
+    }
     for (int i = first; i < first + count; i++)
-        if (V[i].age < V[oldest].age)
-            oldest = i;
-    return oldest;
+        if (V[i].age < V[victim].age)
+            victim = i;
+    return victim;
 }
 
 void Engine::startVoice(Voice &v, int part, int key, int note, int vel, int uniIdx, int uniCount, uint32_t groupId, bool cont, bool glide)
@@ -671,6 +764,13 @@ void Engine::startVoice(Voice &v, int part, int key, int note, int vel, int uniI
     v.uniIdx = uniIdx;
     v.uniCount = uniCount;
     v.groupId = groupId;
+    v.midiCh = curNoteCh;
+    v.polyAt = 0.0f;
+    v.mpeBend = mpeOn ? mpeChBend[curNoteCh - 1] : 0.0f;
+    v.mpeSlide = mpeOn ? mpeChSlide[curNoteCh - 1] : 0.0f;
+    v.mpePress = mpeOn ? mpeChPress[curNoteCh - 1] : 0.0f;
+    const int voiceIdx = (int)(&v - V);
+    v.spreadPan = ((voiceIdx & 1) ? 1.0f : -1.0f) * (0.35f + 0.65f * ((float)((voiceIdx >> 1) & 3) / 3.0f));
     v.target = (float)note;
     v.gate = true;
     v.fade = 1.0f;
@@ -759,7 +859,24 @@ void Engine::panic()
         v.uniCount = 1;
         v.groupId = 0;
         v.fade = 1.0f;
+        v.hpLow = 0.0f;
+        v.f[0] = v.f[1] = v.f[2] = v.f[3] = v.y4 = 0.0f;
+        v.os1 = {};
+        v.os2 = {};
+        v.smInit = false;
     }
+    chorus.clear();
+    delay.clear();
+    dcL = dcR = dcxL = dcxR = 0.0f;
+    bendS = bendV = 0.0f;
+    modS = modV = 0.0f;
+    chPressureV = 0.0f;
+    std::memset(mpeChBend, 0, sizeof mpeChBend);
+    std::memset(mpeChSlide, 0, sizeof mpeChSlide);
+    std::memset(mpeChPress, 0, sizeof mpeChPress);
+    susOn = false;
+    gpos = CH;
+    midiOutCount = 0;
 }
 
 void Engine::host(bool playing, double ppq, double bpm)
@@ -786,12 +903,14 @@ void Engine::lineOn(int note, int vel)
     for (int k = 0; k < n; k++)
         partOn(ps[k], K_LINE, note, vel);
     lineNote = note;
+    pushMidiOut(note, vel, true);
 }
 
 void Engine::lineOff()
 {
     if (lineNote < 0)
         return;
+    pushMidiOut(lineNote, 0, false);
     for (int p = 0; p < NPART; p++)
         partOff(p, K_LINE);
     lineNote = -1;
@@ -994,7 +1113,12 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const bool to1 = dst != MD_VCO2, to2 = dst != MD_VCO1;
     const float key = v.pitch + 12.0f * (float)P[perfParam(OCTAVE)] + (float)P[perfParam(TRANSPOSE)];
     const float det = uniNorm(v.uniIdx, v.uniCount) * (float)P[perfParam(UNISON_DETUNE)];
-    const float base = key + bendS * (float)Q[BEND_RANGE] + (det + v.drift + v.own) * 0.01f +
+    const float bendRange = bendRangeOverride > 0 ? (float)bendRangeOverride : (float)Q[BEND_RANGE];
+    const int clampedNote = std::clamp(v.note, 0, 127);
+    const float microCents = masterTuneCents + tuningCents[clampedNote];
+    const float mpeBendOffset = mpeOn ? (v.mpeBend * mpeBendSemi) : 0.0f;
+    const float base = key + bendS * bendRange + mpeBendOffset +
+                       (det + (v.drift + v.own) * vintageDriftScale + microCents) * 0.01f +
                        modS * 0.5f * sinTurn(ps.lfoPh);
     const float lfoSemis = poly(LFO_PITCH_POLY, Q[OSC_LFO_MOD]) * 12.0f * lfo;
     const float envSemis = poly(ENV_PITCH_POLY, Q[OSC_ENV_MOD]) * 12.0f * (Q[ENV1_POL] == POL_NORMAL ? 1.0f : -1.0f);
@@ -1006,18 +1130,20 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     // An estimate; the JP-08's low range is not measured.
     const float semis2 = (float)osc2Semitones(Q[OSC2_RANGE]) + tune2 + (to2 ? lfoSemis : 0.0f);
     const float hz2 = (low ? 0.3f : tuneHz) * fexp2((low ? semis2 + 36.0f : base + semis2 - 69.0f) / 12.0f);
-    int os = P[perfParam(QUALITY)] ? 4 : 2;      // oversampling for the VCOs and VCF: HIGH 4x, ECO 2x
-    if (sr > 80000.0f)
-        os /= 2;
+    int os = qualityOverride > 0 ? qualityOverride : (P[perfParam(QUALITY)] ? 4 : 2); // oversampling for the VCOs and VCF: HIGH 4x, ECO 2x
+    if (sr > 80000.0f && os > 1)
+        os = std::max(1, os / 2);
     if (sr > 160000.0f)
         os = 1;
     const float fos = sr * (float)os;
 
     // The VCF cutoff, in the JP-08's octave units.
     const float res = (float)Q[RESO] * (1.0f / 255.0f);
+    const float atExpr = maxf(chPressureV, maxf(v.polyAt, mpeOn ? v.mpePress : 0.0f));
+    const float slideExpr = mpeOn ? v.mpeSlide : 0.0f;
     const float uBase = 10.625f * poly(CUTOFF_POLY, Q[CUTOFF]) + 0.1666f + minf((1.0f - res) * 0.5f, 0.075f) +
                         1.2f * (float)Q[KEY_FOLLOW] * (1.0f / 255.0f) * (key - 60.0f) / 12.0f +
-                        poly(LFO_FILTER_POLY, Q[FLT_LFO_MOD]) * lfo;
+                        poly(LFO_FILTER_POLY, Q[FLT_LFO_MOD]) * lfo + atExpr * 1.6f + slideExpr * 2.2f;
     const bool fromEnv1 = Q[ENV_MOD_SRC] == ES_ENV1;
     const float envOct = knots(T_ENV_OCT, Q[ENV_MOD], false) * (fromEnv1 && Q[ENV1_POL] == POL_INVERT ? -1.0f : 1.0f);
 
@@ -1035,7 +1161,8 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const float trem = AMP_LFO_DEPTH[Q[AMP_LFO_MOD]];
     tgt[SM_LEVEL] = (float)Q[AMP_LEVEL] * (1.0f / 255.0f) * (1.0f - trem * 0.5f * (1.0f - ps.lfoOut)) * v.vel *
                     uniGain(v.uniCount);
-    const float pan = uniPan(v.uniIdx, v.uniCount) * (float)P[perfParam(UNISON_SPREAD)] * 0.01f;
+    const float uPan = uniPan(v.uniIdx, v.uniCount) * (float)P[perfParam(UNISON_SPREAD)] * 0.01f;
+    const float pan = clampf(uPan + (uPan == 0.0f ? v.spreadPan * stereoVoiceSpread : 0.0f), -1.0f, 1.0f);
     const float theta = (pan + 1.0f) * (PI * 0.25f);
     tgt[SM_PANL] = pan == 0.0f ? 1.0f : std::cos(theta) * 1.41421356f;
     tgt[SM_PANR] = pan == 0.0f ? 1.0f : std::sin(theta) * 1.41421356f;
@@ -1261,6 +1388,11 @@ void Engine::chunk()
 
 void Engine::render(float *L, float *R, int n)
 {
+    renderMulti(L, R, nullptr, nullptr, nullptr, nullptr, n);
+}
+
+void Engine::renderMulti(float *L, float *R, float *upL, float *upR, float *loL, float *loR, int n)
+{
     while (n > 0) {
         if (gpos >= CH) {
             chunk();
@@ -1269,7 +1401,12 @@ void Engine::render(float *L, float *R, int n)
         const int k = std::min(CH - gpos, n);
         std::memcpy(L, outL + gpos, sizeof(float) * (size_t)k);
         std::memcpy(R, outR + gpos, sizeof(float) * (size_t)k);
+        if (upL != nullptr) { std::memcpy(upL, partOutL[UPPER] + gpos, sizeof(float) * (size_t)k); upL += k; }
+        if (upR != nullptr) { std::memcpy(upR, partOutR[UPPER] + gpos, sizeof(float) * (size_t)k); upR += k; }
+        if (loL != nullptr) { std::memcpy(loL, partOutL[LOWER] + gpos, sizeof(float) * (size_t)k); loL += k; }
+        if (loR != nullptr) { std::memcpy(loR, partOutR[LOWER] + gpos, sizeof(float) * (size_t)k); loR += k; }
         gpos += k;
+        blockRenderPos += k;
         L += k;
         R += k;
         n -= k;

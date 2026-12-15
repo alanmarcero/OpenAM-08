@@ -1,16 +1,24 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (FAKE5), AM-08 changes Alan Marcero */
-// The panel edits one part, UPPER or LOWER; host and MIDI program changes go to that part.
-// MIDI CC mapping works as in the Open plugins (src/suite/MidiCcMapping.h).
-// A mapped CC changes the sound; the host parameter keeps its value and automation.
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <array>
 #include <atomic>
+#include <mutex>
+#include <vector>
 #include "Engine.h"
 #include "Presets.h"
+#include "suite/AbSlots.h"
+#include "suite/ExtendedSettings.h"
 #include "suite/LastSessionState.h"
+#include "suite/LockFreeQueue.h"
 #include "suite/MidiCcMapping.h"
+#include "suite/ParameterUndo.h"
+#include "suite/PatchBankManager.h"
+#include "suite/PostFxRack.h"
+#include "suite/SafetyLimiter.h"
+#include "suite/StandaloneAudioBridge.h"
+#include "suite/WavDragButton.h"
 
 class Am08Processor : public juce::AudioProcessor, private juce::Timer
 {
@@ -27,11 +35,10 @@ public:
     bool hasEditor() const override { return true; }
     const juce::String getName() const override { return "OpenAM-08"; }
     bool acceptsMidi() const override { return true; }
-    bool producesMidi() const override { return false; }
+    bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 16.0; }
 
-    // A VST3 host reads the program count once, at load. A fixed count keeps later patches in range (from FAKE5).
     static constexpr int HOST_PROGRAMS = 1024;
     int getNumPrograms() override { return wrapperType == wrapperType_VST3 ? juce::jmax(HOST_PROGRAMS, programCount()) : programCount(); }
     int programCount() const { return am::NFACTORY + (int)userPrograms.size(); }
@@ -45,15 +52,16 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     MidiCcMapping midiCc{apvts};
     juce::RangedAudioParameter *param(int p) const { return params[p]; }
-    int value(int p) const;                          // the value that sounds: a mapped CC's, else the host's
-    void setValue(int p, int v);                     // from the editor, as one host gesture
+    int value(int p) const;
+    void setValue(int p, int v);
 
     std::atomic<int> editPart{am::UPPER};
     int partProgram(int part) const { return program[part]; }
     void selectProgram(int part, int index);
     juce::String programName(int part) const;
+    void copyLayer(int fromPart, int toPart);
+    void swapLayers();
 
-    // Patch presets: each part's patch by listed name ("" for none), and the key mode.
     struct PresetSlot {
         juce::String upper, lower;
         int keyMode = am::KM_WHOLE;
@@ -62,71 +70,153 @@ public:
     void recallPreset(int i);
     void storePreset(int i);
 
-    // The message thread's copy; the engine gets a change at the next block.
     am::Pattern pattern(int i) const;
     void setPattern(int i, const am::Pattern &p);
 
-    /* the panel's commands to the engine (any thread; done at the next block) */
-    enum Cmd { C_PANIC };
+    enum Cmd { C_PANIC, C_AUDITION };
     void command(Cmd c, int v = 0);
 
-    // lastNote and lastVelocity serve step input.
     std::atomic<int> voicesNow{0}, seqStepNow{-1}, lastNote{-1}, lastVelocity{100};
     std::atomic<uint32_t> noteCount{0};
     std::atomic<bool> beatLed{false};
     std::atomic<float> bpmNow{120.0f}, lfoNow[am::NPART];
     std::atomic<float> pitchBendNow{0.0f}, modWheelNow{0.0f};
+    std::atomic<float> peakL{0.0f}, peakR{0.0f}, limiterGrDb{0.0f}, cpuPercent{0.0f};
+    std::atomic<bool> clipHold{false};
     juce::MidiKeyboardState keyboardState;
-    juce::MidiMessageCollector uiMidi;               // the ribbons' and wheels' pitch bend and modulation, as MIDI
+    juce::MidiMessageCollector uiMidi;
     std::atomic<float> uiScale{0.75f};
     std::atomic<bool> uiScaleSet{false};
 
-    // The .PRM files in Documents/OpenAM-08/Patches and its subfolders.
-    std::vector<am::Program> userPrograms;          // swap under progLock: the audio thread reads it
+    std::vector<am::Program> userPrograms;
     std::vector<juce::File> userFiles;
     juce::File patchFolder() const { return patches; }
-    void setPatchFolder(const juce::File &folder);   // for the import test
+    void setPatchFolder(const juce::File &folder);
     void loadUserPrograms();
-    void rescanUser();                               // rereads the folder; each part keeps its program by name
-    int writeProgram(const juce::String &name);      // WRITE: the edited part as a .PRM; returns its program or -1
-    // IMPORT: patches go to the patch folder (a zip to its own subfolder); presets and patterns to this instance.
+    void rescanUser();
+    int writeProgram(const juce::String &name);
     juce::String importBackup(const juce::Array<juce::File> &files);
-    am::Program currentProgram(int part) const;      // includes unsaved edits
+    am::Program currentProgram(int part) const;
     bool edited(int part) const;
     void markSessionStateDirty() noexcept { lastSession.markDirty(); }
     suite::LastSessionState &lastSessionForTesting() noexcept { return lastSession; }
 
+    // Commercial suite API
+    const suite::ExtendedSettings &extendedSettings() const noexcept { return extendedSettings_; }
+    void applyExtendedSettings(const suite::ExtendedSettings &s);
+    suite::PatchBankManager &patchManager() noexcept { return patchManager_; }
+    const suite::MtsEspClient &mtsClient() const noexcept { return mtsClient_; }
+    const suite::TuningTable &tuningTable() const noexcept { return tuningTable_; }
+    void refreshPatchBanks();
+    bool loadPatchRecord(const suite::PatchRecord &rec);
+    bool importPatchFile(const juce::File &file);
+    bool exportCurrentPatchPrm(const juce::File &destPrm);
+    bool exportPatchPackZip(const juce::File &destZip);
+    bool createUserBank(const juce::String &name);
+    bool renameUserBank(const juce::String &bankId, const juce::String &newName);
+    bool duplicateUserBank(const juce::String &bankId);
+    bool deleteUserBank(const juce::String &bankId);
+    void initPatch();
+    void revertPatch();
+    void mutatePatch(float amount01);
+    void copyPatchClipboard();
+    bool pastePatchClipboard();
+    void triggerAutoAudition();
+    bool loadScalaFiles(const juce::File &scl, const juce::File &kbm = {});
+    bool loadTunFile(const juce::File &tun);
+    void resetMicrotuning();
+
+    // Undo / Redo & A/B Compare
+    void recordUndoCheckpoint(const juce::String &label = {});
+    bool undo();
+    bool redo();
+    bool canUndo() const noexcept { return undoMgr_.canUndo(); }
+    bool canRedo() const noexcept { return undoMgr_.canRedo(); }
+    int activeAbSlot() const noexcept { return abSlots_.activeSlot(); }
+    void selectAbSlot(int slot);
+    void copyAbSlot();
+    juce::MemoryBlock capturePatchSnapshot();
+    bool applyPatchSnapshot(const juce::MemoryBlock &mb);
+
+    // Drag-to-DAW WAV & MIDI exports
+    juce::File renderPreviewWav();
+    juce::File renderPatternMidiFile();
+    void syncLatencyIfNeeded();
+
 private:
+    struct PartPatchCmd {
+        int part = 0;
+        am::Program prog{};
+    };
+    struct PatternSetPod {
+        std::array<am::Pattern, am::NPATTERN> patterns{};
+        uint32_t generation = 0;
+    };
+    struct UserBankSnapshot {
+        static constexpr int kMaxUserPatches = 256;
+        int count = 0;
+        std::array<am::Program, kMaxUserPatches> progs{};
+    };
+    struct TuningCentsPod {
+        std::array<float, 128> cents{};
+        float masterCents = 0.0f;
+    };
+
     am::Engine engine;
+    suite::PostFxRack postFx_;
+    suite::SafetyLimiter safetyLimiter_;
     juce::File patches;
     juce::RangedAudioParameter *params[am::NPARAM] = {};
     std::atomic<float> *raw[am::NPARAM] = {};
     int16_t sent[am::NPARAM] = {};
     int program[am::NPART] = {0, 0};
     float lastGain = -1.0f;
+    float ccVolScale_ = 1.0f;
+    float ccExprScale_ = 1.0f;
+    double preparedRate_ = 48000.0;
+    int reportedLatency_ = 0;
 
-    mutable juce::SpinLock progLock;
-    am::Program pending[am::NPART], live[am::NPART];
-    std::atomic<bool> pendingSet[am::NPART];
+    mutable std::mutex liveMutex_;
+    am::Program live[am::NPART];
     std::array<am::Pattern, am::NPATTERN> patterns;
-    std::atomic<uint32_t> patternsChanged{1};
-    uint32_t patternsSent = 0;
-    // A MIDI program change reaches the engine at once. The host side follows on the message thread.
+    uint32_t patternGen_ = 1;
+    uint32_t patternsAppliedGen_ = 0;
+
+    suite::SpscRing<PartPatchCmd, 32> patchQueue_;
+    suite::TripleBuffer<PatternSetPod> patternBuf_;
+    suite::TripleBuffer<UserBankSnapshot> userBankSnap_;
+    suite::TripleBuffer<suite::RtSettings> rtSettingsBuf_;
+    suite::TripleBuffer<TuningCentsPod> tuningBuf_;
+    suite::RtSettings audioRt_{};
+
     std::atomic<int> pcProgram{-1}, pcPart{am::UPPER};
     std::atomic<uint32_t> pcSeq{0}, pcDone{0};
     int bankMsb = 0, bankLsb = 0;
+    int auditionSamplesLeft_ = 0;
 
     struct Command {
         int c, v;
     };
-    juce::AbstractFifo fifo{256};
-    std::array<Command, 256> cmds;
+    suite::SpscRing<Command, 256> cmdQueue_;
 
-    void sendParams();                               // only the changed values
-    void programChange(int pc);                      // audio thread
-    void timerCallback() override;                   // message thread
-    void handleMidi(const juce::MidiMessage &m);
-    void applyProgram(int part, const am::Program &p, bool toHost);
+    suite::ExtendedSettings extendedSettings_;
+    suite::MtsEspClient mtsClient_;
+    suite::TuningTable tuningTable_;
+    suite::PatchBankManager patchManager_{"OpenAM-08"};
+    suite::StateUndoManager undoMgr_;
+    suite::AbCompareSlots abSlots_;
+    juce::MemoryBlock patchClipboard_;
+    bool applyingSnapshot_ = false;
+
+    void publishRtSettings();
+    void publishTuningTable();
+    void publishPatterns();
+    void publishUserBankSnapshot();
+    void sendParams();
+    void programChange(int pc);
+    void timerCallback() override;
+    void handleMidi(const juce::MidiMessage &m, bool ccConsumed);
+    void applyProgram(int part, const am::Program &p, bool toHost, bool toEngine = true);
     const am::Program *storedProgram(int index) const;
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
