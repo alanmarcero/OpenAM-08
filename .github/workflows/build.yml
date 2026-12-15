@@ -97,7 +97,7 @@ jobs:
           Copy-Item -Recurse "$env:ARTEFACTS/VST3/OpenAM-08.vst3" dist/
           python scripts/package_notices.py dist
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Compress-Archive -Path dist/* -DestinationPath OpenAM08-VST3-Windows.zip
+          Compress-Archive -Path dist/* -DestinationPath OpenAM-08-VST3-Windows.zip
 
       - name: Upload package to source release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -108,7 +108,7 @@ jobs:
         run: |
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --notes "CI build artifacts" || true
           for attempt in 1 2 3; do
-            gh release upload "$TAG" OpenAM08-VST3-Windows.zip --clobber && exit 0
+            gh release upload "$TAG" OpenAM-08-VST3-Windows.zip --clobber && exit 0
             sleep 2
           done
           exit 1
@@ -132,7 +132,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           notes=$(python3 scripts/release_notes.py "$TAG")
-          screenshot="![OpenAM08 native editor](https://raw.githubusercontent.com/${REPO}/${TAG}/docs/screenshots/preview.png)"
+          screenshot="![OpenAM-08 native editor](https://raw.githubusercontent.com/${REPO}/${TAG}/docs/screenshots/preview.png)"
           {
             if [ -n "$notes" ]; then
               printf '%s\n\n' "$notes"
@@ -147,7 +147,7 @@ jobs:
 
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          files: dist/OpenAM08-*.zip
+          files: dist/OpenAM-08-*.zip
           body_path: ${{ runner.temp }}/release-body.md
           generate_release_notes: true
 
