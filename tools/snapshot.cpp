@@ -232,6 +232,24 @@ int main(int argc, char **argv)
                       && restored.extendedSettings().rt.limiterMode == 2
                       && std::abs(lockedVol - 0.35f) < 0.01f,
                   "lockMasterSection preserves master volume & limiter across setStateInformation()");
+
+            // Regression: pastePatchClipboard preserves locked volume & locked parameters
+            if (auto *vp = restored.apvts.getParameter("volume"))
+                vp->setValueNotifyingHost(0.90f);
+            restored.copyPatchClipboard();
+            if (auto *vp = restored.apvts.getParameter("volume"))
+                vp->setValueNotifyingHost(0.28f);
+            const auto uCutId = restored.param(am::partParam(am::UPPER, am::CUTOFF))->paramID;
+            restored.setValue(am::partParam(am::UPPER, am::CUTOFF), 160);
+            restored.midiCc.setLocked(uCutId, true);
+            restored.pastePatchClipboard();
+            const float pasteVol = restored.apvts.getParameter("volume") != nullptr
+                                       ? restored.apvts.getParameter("volume")->getValue()
+                                       : 0.0f;
+            check(std::abs(pasteVol - 0.28f) < 0.01f
+                      && restored.value(am::partParam(am::UPPER, am::CUTOFF)) == 160,
+                  "pastePatchClipboard preserves locked master volume and locked parameters");
+            restored.midiCc.setLocked(uCutId, false);
         }
 
         ext.rt.ignoreProgramChange = false;

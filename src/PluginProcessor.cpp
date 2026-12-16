@@ -842,7 +842,7 @@ bool Am08Processor::pastePatchClipboard()
 {
     if (patchClipboard_.getSize() == 0)
         return false;
-    const bool ok = applyPatchSnapshot(patchClipboard_);
+    const bool ok = applyPatchSnapshot(patchClipboard_, true);
     if (ok)
         recordUndoCheckpoint("Paste Patch");
     return ok;
@@ -864,7 +864,7 @@ juce::MemoryBlock Am08Processor::capturePatchSnapshot()
     return mb;
 }
 
-bool Am08Processor::applyPatchSnapshot(const juce::MemoryBlock &mb)
+bool Am08Processor::applyPatchSnapshot(const juce::MemoryBlock &mb, bool preserveLocked)
 {
     if (mb.getSize() == 0)
         return false;
@@ -872,6 +872,17 @@ bool Am08Processor::applyPatchSnapshot(const juce::MemoryBlock &mb)
     if (xml == nullptr || !xml->hasTagName(apvts.state.getType()))
         return false;
     auto state = juce::ValueTree::fromXml(*xml);
+    std::vector<std::pair<juce::RangedAudioParameter *, float>> preserved;
+    if (preserveLocked) {
+        const bool lockMaster = extendedSettings_.rt.lockMasterSection;
+        for (auto *p : getParameters()) {
+            if (auto *ranged = dynamic_cast<juce::RangedAudioParameter *>(p)) {
+                const auto id = ranged->getParameterID();
+                if (midiCc.isLocked(id) || (lockMaster && id == "volume"))
+                    preserved.emplace_back(ranged, ranged->getValue());
+            }
+        }
+    }
     applyingSnapshot_ = true;
     program[UPPER] = juce::jlimit(0, juce::jmax(0, programCount() - 1), (int)state.getProperty("upperProgram", program[UPPER]));
     program[LOWER] = juce::jlimit(0, juce::jmax(0, programCount() - 1), (int)state.getProperty("lowerProgram", program[LOWER]));
@@ -879,6 +890,8 @@ bool Am08Processor::applyPatchSnapshot(const juce::MemoryBlock &mb)
     const juce::String uName = state.getProperty("upperName", programName(UPPER)).toString();
     const juce::String lName = state.getProperty("lowerName", programName(LOWER)).toString();
     apvts.replaceState(state);
+    for (const auto &[ranged, val] : preserved)
+        ranged->setValueNotifyingHost(val);
     for (int part = 0; part < NPART; ++part) {
         Program p = currentProgram(part);
         const auto &nm = part == UPPER ? uName : lName;
