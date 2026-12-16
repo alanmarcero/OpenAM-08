@@ -207,6 +207,7 @@ private:
     suite::AbCompareSlots abSlots_;
     juce::MemoryBlock patchClipboard_;
     bool applyingSnapshot_ = false;
+    std::vector<float> monoScratchR_;
 
     void publishRtSettings();
     void publishTuningTable();
