@@ -979,9 +979,10 @@ bool Am08Processor::isBusesLayoutSupported(const BusesLayout &layouts) const
     return true;
 }
 
-void Am08Processor::prepareToPlay(double sampleRate, int)
+void Am08Processor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     preparedRate_ = sampleRate;
+    monoScratchR_.assign(static_cast<size_t>(std::max(16384, samplesPerBlock)), 0.0f);
     uiMidi.reset(sampleRate);
     engine.prepare(sampleRate);
     postFx_.prepare(sampleRate);
@@ -1057,7 +1058,7 @@ void Am08Processor::handleMidi(const juce::MidiMessage &m, bool ccConsumed)
     const int val = m.getControllerValue();
     if (cc == 120) {
         engine.panic();
-        keyboardState.allNotesOff(0);
+        keyboardState.reset();
         return;
     }
     if (cc == 123) {
@@ -1157,21 +1158,32 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
     juce::ScopedNoDenormals noDenormals;
     const auto t0 = std::chrono::steady_clock::now();
     const int n = buffer.getNumSamples();
-    if (n <= 0 || buffer.getNumChannels() <= 0)
+    const int totalBufCh = buffer.getNumChannels();
+    if (n <= 0 || totalBufCh <= 0)
         return;
 
-    auto mainBus = getBusBuffer(buffer, false, 0);
-    float *L = mainBus.getWritePointer(0);
-    float *R = mainBus.getWritePointer(mainBus.getNumChannels() > 1 ? 1 : 0);
+    // Bounds-check every bus pointer directly against buffer.getNumChannels() so 1-ch buffers never read OOB.
+    const int bus0Ch = getChannelCountOfBus(false, 0);
+    const int mainCh = std::min(totalBufCh, std::max(1, bus0Ch));
+    const bool isStereoMain = (mainCh > 1);
+    float *L = buffer.getWritePointer(0);
+    float *R = isStereoMain ? buffer.getWritePointer(1) : nullptr;
+    const bool useMonoScratch = (!isStereoMain && n <= static_cast<int>(monoScratchR_.size()));
+    if (useMonoScratch)
+        R = monoScratchR_.data();
 
     float *upL = nullptr, *upR = nullptr, *loL = nullptr, *loR = nullptr;
-    if (getBusCount(false) > 1 && getBus(false, 1)->isEnabled()) {
-        auto ub = getBusBuffer(buffer, false, 1);
-        if (ub.getNumChannels() >= 2) { upL = ub.getWritePointer(0); upR = ub.getWritePointer(1); }
+    int chOff = bus0Ch;
+    const int bus1Ch = (getBusCount(false) > 1) ? getChannelCountOfBus(false, 1) : 0;
+    if (getBusCount(false) > 1 && getBus(false, 1)->isEnabled() && bus1Ch >= 2 && chOff + 2 <= totalBufCh) {
+        upL = buffer.getWritePointer(chOff);
+        upR = buffer.getWritePointer(chOff + 1);
     }
-    if (getBusCount(false) > 2 && getBus(false, 2)->isEnabled()) {
-        auto lb = getBusBuffer(buffer, false, 2);
-        if (lb.getNumChannels() >= 2) { loL = lb.getWritePointer(0); loR = lb.getWritePointer(1); }
+    chOff += bus1Ch;
+    const int bus2Ch = (getBusCount(false) > 2) ? getChannelCountOfBus(false, 2) : 0;
+    if (getBusCount(false) > 2 && getBus(false, 2)->isEnabled() && bus2Ch >= 2 && chOff + 2 <= totalBufCh) {
+        loL = buffer.getWritePointer(chOff);
+        loR = buffer.getWritePointer(chOff + 1);
     }
 
     // Wait-free RT settings & tuning
@@ -1214,7 +1226,7 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
             engine.panic();
             postFx_.reset();
             safetyLimiter_.reset();
-            keyboardState.allNotesOff(0);
+            keyboardState.reset();
             midiCc.clearPerformance();
             ccVolScale_ = 1.0f;
             ccExprScale_ = 1.0f;
@@ -1249,15 +1261,39 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
     keyboardState.processNextMidiBuffer(midi, 0, n, true);
     engine.beginRenderBlock();
 
+    auto renderSpan = [&](int start, int count) {
+        if (count <= 0)
+            return;
+        if (R != nullptr) {
+            engine.renderMulti(L + start, R + start,
+                               upL ? upL + start : nullptr, upR ? upR + start : nullptr,
+                               loL ? loL + start : nullptr, loR ? loR + start : nullptr,
+                               count);
+            return;
+        }
+        const int scratchCap = static_cast<int>(monoScratchR_.size());
+        int pos = 0;
+        while (pos < count) {
+            const int chunk = scratchCap > 0 ? std::min(count - pos, scratchCap) : (count - pos);
+            float *tmpR = scratchCap > 0 ? monoScratchR_.data() : (L + start + pos);
+            engine.renderMulti(L + start + pos, tmpR,
+                               upL ? upL + start + pos : nullptr, upR ? upR + start + pos : nullptr,
+                               loL ? loL + start + pos : nullptr, loR ? loR + start + pos : nullptr,
+                               chunk);
+            if (tmpR != L + start + pos) {
+                for (int i = 0; i < chunk; ++i)
+                    L[start + pos + i] = 0.5f * (L[start + pos + i] + tmpR[i]);
+            }
+            pos += chunk;
+        }
+    };
+
     const int chFilter = audioRt_.midiChannelFilter;
     int done = 0;
     for (const auto meta : midi) {
         const int at = juce::jlimit(0, n, meta.samplePosition);
         if (at > done) {
-            engine.renderMulti(L + done, R + done,
-                               upL ? upL + done : nullptr, upR ? upR + done : nullptr,
-                               loL ? loL + done : nullptr, loR ? loR + done : nullptr,
-                               at - done);
+            renderSpan(done, at - done);
             done = at;
         }
         const auto m = meta.getMessage();
@@ -1276,10 +1312,7 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
         handleMidi(m, ccConsumed);
     }
     if (n > done)
-        engine.renderMulti(L + done, R + done,
-                           upL ? upL + done : nullptr, upR ? upR + done : nullptr,
-                           loL ? loL + done : nullptr, loR ? loR + done : nullptr,
-                           n - done);
+        renderSpan(done, n - done);
 
     // Live Arp/Seq MIDI output
     midi.clear();
@@ -1293,15 +1326,46 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
             midi.addEvent(juce::MidiMessage::noteOff(1, outEv[i].note), pos);
     }
 
-    postFx_.process(L, R, n, audioRt_.postFx, bpm);
+    if (R != nullptr) {
+        postFx_.process(L, R, n, audioRt_.postFx, bpm);
+    } else {
+        const int scratchCap = static_cast<int>(monoScratchR_.size());
+        int pos = 0;
+        while (pos < n) {
+            const int chunk = scratchCap > 0 ? std::min(n - pos, scratchCap) : (n - pos);
+            float *tmpR = scratchCap > 0 ? monoScratchR_.data() : (L + pos);
+            if (tmpR != L + pos)
+                std::memcpy(tmpR, L + pos, static_cast<size_t>(chunk) * sizeof(float));
+            postFx_.process(L + pos, tmpR, chunk, audioRt_.postFx, bpm);
+            if (tmpR != L + pos) {
+                for (int i = 0; i < chunk; ++i)
+                    L[pos + i] = 0.5f * (L[pos + i] + tmpR[i]);
+            }
+            pos += chunk;
+        }
+    }
 
     // Phase 0 fix: read midiCc.valueFor("volume") instead of raw APVTS so mapped Volume CC works!
     const float vol = midiCc.valueFor("volume");
     const float gain = vol * vol * 2.0f * ccVolScale_ * ccExprScale_;
     if (lastGain < 0.0f)
         lastGain = gain;
-    for (int c = 0; c < juce::jmin(2, mainBus.getNumChannels()); c++)
-        mainBus.applyGainRamp(c, 0, n, lastGain, gain);
+    const float gStep = (n > 0) ? (gain - lastGain) / static_cast<float>(n) : 0.0f;
+    if (isStereoMain) {
+        for (int i = 0; i < n; ++i) {
+            const float g = lastGain + gStep * static_cast<float>(i);
+            L[i] *= g;
+            R[i] *= g;
+        }
+    } else if (useMonoScratch) {
+        for (int i = 0; i < n; ++i) {
+            const float g = lastGain + gStep * static_cast<float>(i);
+            L[i] = 0.5f * (L[i] + R[i]) * g;
+        }
+    } else {
+        for (int i = 0; i < n; ++i)
+            L[i] *= (lastGain + gStep * static_cast<float>(i));
+    }
     if (upL && upR) {
         for (int i = 0; i < n; ++i) { upL[i] *= gain; upR[i] *= gain; }
     }
@@ -1318,11 +1382,12 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
     safetyLimiter_.setMode(limMode);
     safetyLimiter_.setMasterVolumeDb(audioRt_.masterVolumeDb);
     safetyLimiter_.setCeilingDb(audioRt_.limiterCeilingDb);
-    safetyLimiter_.process(L, R, n);
+    safetyLimiter_.process(L, isStereoMain ? R : nullptr, n);
 
     auto &bridge = suite::StandaloneAudioBridge::instance();
-    bridge.mixMetronomeIfEnabled(L, mainBus.getNumChannels() > 1 ? R : nullptr, n, preparedRate_);
-    bridge.tapAudioBlock(mainBus.getArrayOfReadPointers(), mainBus.getNumChannels(), n);
+    bridge.mixMetronomeIfEnabled(L, isStereoMain ? R : nullptr, n, preparedRate_);
+    const float *tapPtrs[2] = {L, isStereoMain ? R : L};
+    bridge.tapAudioBlock(tapPtrs, 2, n);
 
     voicesNow.store(engine.voicesSounding(), std::memory_order_relaxed);
     seqStepNow.store(engine.seqStep(), std::memory_order_relaxed);
@@ -1386,6 +1451,12 @@ void Am08Processor::setStateInformation(const void *data, int sizeInBytes)
 
     {
         auto suppressDirty = lastSession.suppressMarkingDirty();
+        const bool prevLock = extendedSettings_.rt.lockMasterSection;
+        const float prevMasterDb = extendedSettings_.rt.masterVolumeDb;
+        const int prevLimiterMode = extendedSettings_.rt.limiterMode;
+        const float prevCeilingDb = extendedSettings_.rt.limiterCeilingDb;
+        auto *volParam = apvts.getParameter("volume");
+        const float prevVolNorm = volParam != nullptr ? volParam->getValue() : 0.7f;
 
         Program parts[NPART];
         bool hasPatch[NPART] = {false, false};
@@ -1419,6 +1490,12 @@ void Am08Processor::setStateInformation(const void *data, int sizeInBytes)
             publishPatterns();
         if (auto *ext = xml->getChildByName("OpenAMExtendedSettings")) {
             extendedSettings_.fromXml(ext);
+            if (prevLock) {
+                extendedSettings_.rt.lockMasterSection = true;
+                extendedSettings_.rt.masterVolumeDb = prevMasterDb;
+                extendedSettings_.rt.limiterMode = prevLimiterMode;
+                extendedSettings_.rt.limiterCeilingDb = prevCeilingDb;
+            }
             if (!tuningTable_.isCustomLoaded())
                 tuningTable_.resetTo12Tet(extendedSettings_.rt.masterTuneA4Hz, extendedSettings_.rt.masterTuneCents);
             publishRtSettings();
@@ -1439,6 +1516,8 @@ void Am08Processor::setStateInformation(const void *data, int sizeInBytes)
         uiScale = (float)(double)state.getProperty("uiScale", 0.75);
         uiScaleSet = (bool)state.getProperty("uiScaleSet", false);
         apvts.replaceState(state);
+        if (prevLock && volParam != nullptr)
+            volParam->setValueNotifyingHost(prevVolNorm);
         for (int part = 0; part < NPART; part++) {
             if (!hasPatch[part])
                 continue;

@@ -189,6 +189,51 @@ int main(int argc, char **argv)
         restored.selectAbSlot(1);
         check(restored.value(am::partParam(am::UPPER, am::CUTOFF)) == 210, "A/B slot B survives DAW state round-trip");
 
+        // Regression: mono 1-channel buffer under stereo bus layout never reads OOB and renders finite audio
+        {
+            proc.setCurrentProgram(0);
+            proc.setValue(am::perfParam(am::KEY_MODE), am::KM_WHOLE);
+            juce::AudioBuffer<float> monoBuf(1, 2048);
+            bool allFinite = true;
+            float monoPeak = 0.0f;
+            for (int b = 0; b < 8; ++b) {
+                monoBuf.clear();
+                juce::MidiBuffer mm;
+                if (b == 0)
+                    mm.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8)110), 0);
+                proc.processBlock(monoBuf, mm);
+                for (int i = 0; i < monoBuf.getNumSamples(); ++i) {
+                    const float s = monoBuf.getSample(0, i);
+                    if (!std::isfinite(s)) allFinite = false;
+                    monoPeak = juce::jmax(monoPeak, std::abs(s));
+                }
+            }
+            juce::MidiBuffer moff;
+            moff.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
+            proc.processBlock(monoBuf, moff);
+            check(allFinite && monoPeak > 0.001f, "mono 1-ch 2048-sample buffer renders safely under stereo bus layout");
+        }
+
+        // Regression: lockMasterSection preserves master volume & limiter across setStateInformation()
+        {
+            auto lockExt = restored.extendedSettings();
+            lockExt.rt.lockMasterSection = true;
+            lockExt.rt.masterVolumeDb = -5.0f;
+            lockExt.rt.limiterMode = 2;
+            restored.applyExtendedSettings(lockExt);
+            if (auto *vp = restored.apvts.getParameter("volume"))
+                vp->setValueNotifyingHost(0.35f);
+            restored.setStateInformation(st.getData(), (int)st.getSize());
+            const float lockedVol = restored.apvts.getParameter("volume") != nullptr
+                                        ? restored.apvts.getParameter("volume")->getValue()
+                                        : 0.0f;
+            check(restored.extendedSettings().rt.lockMasterSection
+                      && std::abs(restored.extendedSettings().rt.masterVolumeDb - (-5.0f)) < 0.01f
+                      && restored.extendedSettings().rt.limiterMode == 2
+                      && std::abs(lockedVol - 0.35f) < 0.01f,
+                  "lockMasterSection preserves master volume & limiter across setStateInformation()");
+        }
+
         ext.rt.ignoreProgramChange = false;
         proc.applyExtendedSettings(ext);
     }
