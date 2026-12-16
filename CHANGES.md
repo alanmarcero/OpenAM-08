@@ -3,6 +3,10 @@
 The newest first. To release a new version: raise the number in VERSION, put its notes here under
 "## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
+## 0.5.0
+- Commercial suite upgrade: shared suite workflow, lock-free RT safety, MIDI fixes, multi-out buses, and CLAP format.
+- Guard mono multi-bus audio, fix CC 120 keyboard reset, preserve locked master section and locked params across state restore/paste, fix WAV overwrite and Linux standalone config path, and add CLAP to macOS .pkg.
+
 ## 0.4.0
 - Add Roland Jupiter-8-inspired lower keyboard deck (1920 x 1070) with 61-key onscreen keyboard (C2-C7) and `BENDER / MOD` section featuring illuminated amber light-pipe spring-return PITCH wheel and latching MOD wheel synced with the C1/C2 touch ribbons and incoming MIDI.
 
