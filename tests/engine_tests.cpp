@@ -668,6 +668,19 @@ int main(int argc, char **argv)
             if (i > 512) maxHs = std::max(maxHs, std::fabs(s));
         }
         CHECK(maxHs < 0.35f, "hard-sync narrow pulse spike %.3f", maxHs);
+
+        auto noiseRms = [SR](int os) {
+            Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_NOISE}, {MIX, 0}, {CUTOFF, 255}, {RESO, 0}, {HPF, 0},
+                                              {ENV2_A, 0}, {ENV2_S, 255}, {AMP_LEVEL, 255}}));
+            e.setQualityOverride(os);
+            e.setParam(perfParam(CHORUS), CH_OFF);
+            e.noteOn(60, 127);
+            play(e, SR, 0.1f);
+            return play(e, SR, 0.4f).rms;
+        };
+        const float n1 = noiseRms(1), n2 = noiseRms(2), n4 = noiseRms(4);
+        CHECK(std::fabs(20.0f * std::log10(n4 / n1)) < 1.5f && std::fabs(20.0f * std::log10(n2 / n1)) < 1.5f,
+              "noise OS drift: 1x=%.4f 2x=%.4f 4x=%.4f", n1, n2, n4);
     }
 
     if (fails == 0)
