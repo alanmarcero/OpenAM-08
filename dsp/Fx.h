@@ -65,6 +65,9 @@ public:
     void prepare(float sampleRate)
     {
         sr = sampleRate;
+        fade = 1.0f - std::exp(-1.0f / (0.012f * sr));
+        kJuno = 1.0f - std::exp(-2.0f * PI * 7500.0f / sr);
+        kCe1 = 1.0f - std::exp(-2.0f * PI * 5200.0f / sr);
         lineA.alloc((int)(0.03f * sr));
         lineB.alloc((int)(0.03f * sr));
         clear();
@@ -84,8 +87,14 @@ public:
         if (mode != shown && wet < 1e-3f)
             shown = mode;                            // switch once the old mode fades out
         const bool on = shown != CH_OFF && shown == mode;
-        const float fade = 1.0f - std::exp(-1.0f / (0.012f * sr));
-        float rate = 0.513f, mid = 3.5e-3f, depth = 1.85e-3f, toneHz = 7500.0f;
+        if (!on && shown == CH_OFF && wet == 0.0f) {
+            for (int i = 0; i < n; i++) {
+                L[i] = 0.8f * inL[i];
+                R[i] = 0.8f * inR[i];
+            }
+            return;
+        }
+        float rate = 0.513f, mid = 3.5e-3f, depth = 1.85e-3f;
         if (shown == CH_JUNO2)
             rate = 0.863f;
         if (shown == CH_JUNO12) {
@@ -97,13 +106,13 @@ public:
             rate = 0.65f;
             mid = 6.0e-3f;
             depth = 0.4e-3f + 2.6e-3f * intensity;
-            toneHz = 5200.0f;
         }
-        const float inc = rate / sr, k = 1.0f - std::exp(-2.0f * PI * toneHz / sr);
+        const float inc = rate / sr, k = (shown == CH_CE1) ? kCe1 : kJuno;
         for (int i = 0; i < n; i++) {
             wet += ((on ? 1.0f : 0.0f) - wet) * fade;
             ph += inc;
-            ph -= std::floor(ph);
+            if (ph >= 1.0f)
+                ph -= 1.0f;
             const float tri = 1.0f - 4.0f * std::fabs(ph - 0.5f);   // -1..1
             lineA.push(shown == CH_CE1 ? 0.5f * (inL[i] + inR[i]) : inL[i]);
             lineB.push(inR[i]);
@@ -121,12 +130,19 @@ public:
         toneA.b = flushDn(toneA.b);
         toneB.a = flushDn(toneB.a);
         toneB.b = flushDn(toneB.b);
+        if (!on && shown == CH_OFF && wet < 1e-7f) {
+            wet = 0.0f;
+            lineA.clear();
+            lineB.clear();
+            toneA = toneB = BbdTone();
+        }
     }
 
 private:
     DLine lineA, lineB;
     BbdTone toneA, toneB;
     float sr = 44100.0f, ph = 0.0f, wet = 0.0f;
+    float fade = 1.0f - 0.998112f, kJuno = 0.6565f, kCe1 = 0.5233f;
     int shown = CH_OFF;
 };
 
@@ -137,6 +153,8 @@ public:
     void prepare(float sampleRate)
     {
         sr = sampleRate;
+        glide = 1.0f - std::exp(-1.0f / (0.05f * sr));
+        toneK = 1.0f - std::exp(-2.0f * PI * 6000.0f / sr);
         line.alloc((int)(MAX_SEC * sr) + 8);
         clear();
     }
@@ -154,14 +172,13 @@ public:
         const float target = 0.02f * std::pow(45.0f, (float)time / 15.0f) * sr;   // 20 ms to 0.9 s
         if (timeNow < 0.0f)
             timeNow = target;
-        const float glide = 1.0f - std::exp(-1.0f / (0.05f * sr)), k = 1.0f - std::exp(-2.0f * PI * 6000.0f / sr);
         const float lv = hasSend ? (float)(level * level) / 225.0f : 0.0f;
         const float fb = 0.85f * (float)feedback / 15.0f;
         bool active = false;
         for (int i = 0; i < n; i++) {
             timeNow += (target - timeNow) * glide;   // a new TIME glides, so the pitch bends instead of a click
             const float echo = line.read(timeNow);
-            tone += k * (echo - tone);
+            tone += toneK * (echo - tone);
             const float in = (hasSend ? x[i] * lv : 0.0f) + tone * fb;
             line.push(in);
             L[i] += echo;
@@ -183,6 +200,7 @@ public:
 private:
     DLine line;
     float sr = 44100.0f, tone = 0.0f, timeNow = -1.0f;
+    float glide = 1.0f - 0.9995466f, toneK = 0.5747f;
     int tailSamples = 0;
 };
 } // namespace am
