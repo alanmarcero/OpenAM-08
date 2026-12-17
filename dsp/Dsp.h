@@ -71,6 +71,8 @@ struct BlRing {
     /* a step of height J (ramp 0) or a change of slope J per sample (ramp 1), d samples before this one */
     inline void add(const float *tab, float J, float d, int ramp)
     {
+        if (J == 0.0f)
+            return;
         const float *tb = tab + (ramp ? BL_N : 0);
         float di = d * (float)BL_OS;
         int i0 = (int)di;
@@ -135,10 +137,12 @@ struct Osc {
     // ago: the samples since the phase reached b.
     inline void corners(const float *tab, const Wave &w, float a, float b, float inc, float ago)
     {
+        if (inc <= 1e-12f)
+            return;
         if (w.shape == SH_PULSE && a < w.pw && b >= w.pw)
-            r.add(tab, -2.0f, minf((b - w.pw) / inc + ago, 0.999f), 0);
+            r.add(tab, -2.0f, clampf((b - w.pw) / inc + ago, 0.0f, 0.999f), 0);
         if (w.shape == SH_TRI && a < 0.5f && b >= 0.5f)
-            r.add(tab, -8.0f * inc, minf((b - 0.5f) / inc + ago, 0.999f), 1);
+            r.add(tab, -8.0f * inc, clampf((b - 0.5f) / inc + ago, 0.0f, 0.999f), 1);
     }
     /* reset >= 0: hard sync, that many samples ago. wrapped (and wd, how long ago): the phase came round */
     inline float tick(const float *tab, const Wave &w, float inc, float reset, int &wrapped, float &wd)
@@ -147,18 +151,29 @@ struct Osc {
         wrapped = 0;
         if (reset >= 0.0f) {                      /* synced: from where it got to straight back to the start */
             float pr = old + inc * (1.0f - reset);
-            if (pr >= 1.0f)
+            if (pr >= 1.0f) {
                 pr -= 1.0f;
-            else
+                const float wAgo = inc > 1e-12f ? clampf(pr / inc + reset, 0.0f, 0.999f) : reset;
+                corners(tab, w, old, 1.0f, inc, wAgo);
+                r.add(tab, w.at(0.0f) - w.at(0.999999f), wAgo, 0);
+                if (w.shape == SH_TRI)
+                    r.add(tab, 8.0f * inc, wAgo, 1);
+                corners(tab, w, -1.0f, pr, inc, reset);
+            } else {
                 corners(tab, w, old, pr, inc, reset);
-            r.add(tab, w.at(0.0f) - w.at(pr), minf(reset, 0.999f), 0);
+            }
+            const float rAgo = clampf(reset, 0.0f, 0.999f);
+            r.add(tab, w.at(0.0f) - w.at(pr), rAgo, 0);
+            if (w.shape == SH_TRI && pr >= 0.5f)
+                r.add(tab, 8.0f * inc, rAgo, 1);
             p = inc * reset;
+            corners(tab, w, -1.0f, p, inc, 0.0f);
             wrapped = 1;
             wd = reset;
         } else if (p >= 1.0f) {
             p -= 1.0f;
             wrapped = 1;
-            wd = minf(p / inc, 0.999f);
+            wd = inc > 1e-12f ? clampf(p / inc, 0.0f, 0.999f) : 0.0f;
             corners(tab, w, old, 1.0f, inc, wd);
             r.add(tab, w.at(0.0f) - w.at(0.999999f), wd, 0);
             if (w.shape == SH_TRI)

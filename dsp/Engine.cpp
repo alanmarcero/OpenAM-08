@@ -106,16 +106,23 @@ const float ENV_PITCH_POLY[6] = {-0.00137948f, 2.89013f, 0.410015f, 0.274752f, -
 const float LFO_FILTER_POLY[6] = {0.00489649f, 0.976069f, 2.57881f, -4.44708f, 5.62441f, -2.5011f};
 const float AMP_LFO_DEPTH[NAMPLFO] = {0.0f, 0.11f, 0.21f, 0.79f};
 
-float knots(const float *k, int v, bool logScale)
+template <const float (&K)[33], bool Log> inline float knotsLut(int v)
 {
-    v = std::clamp(v, 0, 255);
-    const int i = std::min(v / 8, 31), x0 = i * 8, x1 = i == 31 ? 255 : x0 + 8;
-    const float f = (float)(v - x0) / (float)(x1 - x0);
-    if (!logScale || k[i] <= 0.0f)
-        return k[i] + f * (k[i + 1] - k[i]);
-    return k[i] * std::pow(k[i + 1] / k[i], f);
+    static const std::vector<float> lut = [] {
+        std::vector<float> out(256);
+        for (int val = 0; val < 256; val++) {
+            const int i = std::min(val / 8, 31), x0 = i * 8, x1 = i == 31 ? 255 : x0 + 8;
+            const float f = (float)(val - x0) / (float)(x1 - x0);
+            if (!Log || K[i] <= 0.0f)
+                out[(size_t)val] = K[i] + f * (K[i + 1] - K[i]);
+            else
+                out[(size_t)val] = K[i] * std::pow(K[i + 1] / K[i], f);
+        }
+        return out;
+    }();
+    return lut[(size_t)std::clamp(v, 0, 255)];
 }
-float poly(const float *c, int v)
+inline float poly(const float *c, int v)
 {
     const float x = (float)v * (1.0f / 255.0f);
     return ((((c[5] * x + c[4]) * x + c[3]) * x + c[2]) * x + c[1]) * x + c[0];
@@ -190,7 +197,7 @@ Engine::Engine()
 
 void Engine::prepare(double sampleRate)
 {
-    sr = (float)sampleRate;
+    sr = sampleRate > 1.0 ? (float)sampleRate : 44100.0f;
     for (auto &v : V) {
         const uint32_t s = v.seed;
         const float own = v.own, p1 = v.o1.ph, p2 = v.o2.ph;
@@ -200,11 +207,41 @@ void Engine::prepare(double sampleRate)
         v.o1.ph = p1;
         v.o2.ph = p2;
     }
+    nKeys = 0;
+    std::memset(keyVel, 0, sizeof keyVel);
+    std::fill(holdKeys, holdKeys + 128, false);
+    for (auto &ps : parts) {
+        ps.lfoPh = ps.lfoHeld = ps.lfoOut = ps.lfoFade = 0.0f;
+        ps.nHeld = 0;
+        ps.rotate = 0;
+    }
+    arpN = 0;
+    arpI = -1;
+    arpDir = 1;
+    arpStepIdx = -1;
+    arpRunning = arpLatched = false;
+    lineNote = seqNote = -1;
+    seqAt = seqShown = -1;
+    seqTied = false;
+    seqGateOff = -1.0;
+    seqNextAt = -1e9;
+    pos = 0.0;
+    susOn = false;
+    bendS = bendV = modS = modV = chPressureV = 0.0f;
+    std::memset(mpeChBend, 0, sizeof mpeChBend);
+    std::memset(mpeChSlide, 0, sizeof mpeChSlide);
+    std::memset(mpeChPress, 0, sizeof mpeChPress);
+    std::memset(outL, 0, sizeof outL);
+    std::memset(outR, 0, sizeof outR);
+    std::memset(partOutL, 0, sizeof partOutL);
+    std::memset(partOutR, 0, sizeof partOutR);
     chorus.prepare(sr);
     delay.prepare(sr);
-    dcK = 1.0f - 2.0f * PI * 8.0f / sr;
+    dcK = std::exp(-2.0f * PI * 8.0f / sr);
     dcL = dcR = dcxL = dcxR = 0.0f;
     gpos = CH;
+    midiOutCount = 0;
+    blockRenderPos = 0;
 }
 
 void Engine::setPatch(int part, const Program &p)
@@ -325,7 +362,10 @@ void Engine::setStereoVoiceSpread(float spread01) { stereoVoiceSpread = clampf(s
 void Engine::setPolyphonyLimitOverride(int limit) { polyLimitOverride = std::clamp(limit, 0, MAXV); }
 void Engine::setVoiceStealMode(int mode) { voiceStealMode = std::clamp(mode, 0, 3); }
 void Engine::setPitchBendRangeOverride(int semitones) { bendRangeOverride = std::clamp(semitones, 0, 48); }
-void Engine::setQualityOverride(int osFactor) { qualityOverride = osFactor; }
+void Engine::setQualityOverride(int osFactor)
+{
+    qualityOverride = osFactor <= 0 ? 0 : osFactor == 1 ? 1 : osFactor == 2 ? 2 : 4;
+}
 void Engine::resetControllers()
 {
     bendV = bendS = 0.0f;
@@ -780,7 +820,7 @@ void Engine::startVoice(Voice &v, int part, int key, int note, int vel, int uniI
     v.pitch = glide ? from : (float)note;
     v.glide = 0.0f;
     if (glide)
-        v.glide = coefOf(knots(T_PORTA, P[partParam(part, PORTA_TIME)], true), sr / (float)CH);
+        v.glide = coefOf(knotsLut<T_PORTA, true>(P[partParam(part, PORTA_TIME)]), sr / (float)CH);
     v.used = true;
     if (cont)                                    // legato: keep the envelopes running
         return;
@@ -1044,10 +1084,8 @@ void Engine::seqTick(double x)
 void Engine::clockChunk()
 {
     const float dt = (float)CH / sr;
-    const bool sync = P[perfParam(HOST_SYNC)] && hostPlaying;
     bpmCur = P[perfParam(HOST_SYNC)] ? (float)hostBpm : (float)P[perfParam(TEMPO)];
-    if (!sync)
-        pos += (double)(dt * bpmCur / 60.0f);
+    pos += (double)(dt * bpmCur / 60.0f);
     if (P[perfParam(SEQ_PLAY)]) {
         seqTick(pos * SEQ_STEPS_PER_BEAT[std::min(std::max(pats[P[perfParam(SEQ_PATTERN)]].scale, 0), NSEQSCALE - 1)]);
         return;
@@ -1072,7 +1110,7 @@ void Engine::lfoChunk(int part)
     PartState &ps = parts[part];
     const int16_t *Q = P + part * NPATCH;
     const float dt = (float)CH / sr;
-    ps.lfoPh += knots(T_LFO_HZ, Q[LFO_RATE], true) * dt;
+    ps.lfoPh += knotsLut<T_LFO_HZ, true>(Q[LFO_RATE]) * dt;
     if (ps.lfoPh >= 1.0f) {
         ps.lfoPh -= std::floor(ps.lfoPh);
         ps.lfoHeld = rndF(rnd);
@@ -1088,7 +1126,7 @@ void Engine::lfoChunk(int part)
     default: y = sinTurn(ph);
     }
     // DELAY TIME: the JP-08's fade-in, flat at zero, then steep.
-    ps.lfoFade = 1.0f - (1.0f - ps.lfoFade) * std::exp(-dt / knots(T_LFO_DELAY, Q[LFO_DELAY], true));
+    ps.lfoFade = 1.0f - (1.0f - ps.lfoFade) * std::exp(-dt / knotsLut<T_LFO_DELAY, true>(Q[LFO_DELAY]));
     const float in = maxf(5.0f * ps.lfoFade - 4.0f, 0.0f);
     ps.lfoOut = y * in * in * in * in;
 }
@@ -1145,7 +1183,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
                         1.2f * (float)Q[KEY_FOLLOW] * (1.0f / 255.0f) * (key - 60.0f) / 12.0f +
                         poly(LFO_FILTER_POLY, Q[FLT_LFO_MOD]) * lfo + atExpr * 1.6f + slideExpr * 2.2f;
     const bool fromEnv1 = Q[ENV_MOD_SRC] == ES_ENV1;
-    const float envOct = knots(T_ENV_OCT, Q[ENV_MOD], false) * (fromEnv1 && Q[ENV1_POL] == POL_INVERT ? -1.0f : 1.0f);
+    const float envOct = knotsLut<T_ENV_OCT, false>(Q[ENV_MOD]) * (fromEnv1 && Q[ENV1_POL] == POL_INVERT ? -1.0f : 1.0f);
 
     // Per-chunk targets, ramped across the chunk to avoid zipper noise.
     float tgt[NSM];
@@ -1155,7 +1193,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     tgt[SM_G2] = poly(MIX_POLY, Q[MIX]);
     tgt[SM_U] = uBase;
     tgt[SM_K] = RES_MAX * std::pow(res, 1.25f);
-    tgt[SM_HPF] = 1.0f - std::exp(-2.0f * PI * knots(T_HPF_HZ, Q[HPF], true) / fos);
+    tgt[SM_HPF] = 1.0f - std::exp(-2.0f * PI * knotsLut<T_HPF_HZ, true>(Q[HPF]) / fos);
     const int src = Q[PWM_SRC];
     tgt[SM_PWM] = 1.2f * (float)Q[PWM] * (1.0f / 255.0f) * (src == PS_LFO ? 0.5f + 0.5f * lfo : 1.0f);
     const float trem = AMP_LFO_DEPTH[Q[AMP_LFO_MOD]];
@@ -1171,9 +1209,9 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const int kf = Q[ENV_KEY_FOLLOW];
     const float follow = fexp2(-(key - 60.0f) / 24.0f);
     const float f1 = kf == KF_ENV1 || kf == KF_BOTH ? follow : 1.0f, f2 = kf == KF_ENV2 || kf == KF_BOTH ? follow : 1.0f;
-    const float kA1 = coefOf(knots(T_ATTACK, Q[ENV1_A], true) * f1, sr), kA2 = coefOf(knots(T_ATTACK, Q[ENV2_A], true) * f2, sr);
-    const float kD1 = coefOf(knots(T_DECAY, Q[ENV1_D], true) * f1, sr), kD2 = coefOf(knots(T_DECAY, Q[ENV2_D], true) * f2, sr);
-    const float kR1 = coefOf(knots(T_RELEASE, Q[ENV1_R], true) * f1, sr), kR2 = coefOf(knots(T_RELEASE, Q[ENV2_R], true) * f2, sr);
+    const float kA1 = coefOf(knotsLut<T_ATTACK, true>(Q[ENV1_A]) * f1, sr), kA2 = coefOf(knotsLut<T_ATTACK, true>(Q[ENV2_A]) * f2, sr);
+    const float kD1 = coefOf(knotsLut<T_DECAY, true>(Q[ENV1_D]) * f1, sr), kD2 = coefOf(knotsLut<T_DECAY, true>(Q[ENV2_D]) * f2, sr);
+    const float kR1 = coefOf(knotsLut<T_RELEASE, true>(Q[ENV1_R]) * f1, sr), kR2 = coefOf(knotsLut<T_RELEASE, true>(Q[ENV2_R]) * f2, sr);
     // The JP-08's SUSTAIN curve: square below 25, linear above. The decay aims at 0.87 of it.
     const int s1 = Q[ENV1_S], s2 = Q[ENV2_S];
     const float S1 = 0.87f * (s1 < 25 ? 0.00016f * (float)(s1 * s1) : (float)s1 / 255.0f);
@@ -1209,6 +1247,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
         v.sm[i] = tgt[i];
     }
 
+    const float nzScale = std::sqrt(fos * (1.0f / 176400.0f));
     float lvl = 0.0f;
     for (int s = 0; s < CH; s++) {
         for (int i = 0; i < NSM; i++)
@@ -1282,9 +1321,11 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
         const float cx = clampf((uc + 3.0f) * 16.0f, 0.0f, (float)(CUT_N - 2) - 0.001f);
         const int ci = (int)cx;
         const float hz = minf(fexp2(cut[ci] + (cx - (float)ci) * (cut[ci + 1] - cut[ci])), 0.45f * fos);
-        const float wc = PI * hz / fos, wc2 = wc * wc;
-        const float G = wc * (1.0f + wc2 * (0.33333f + wc2 * (0.13333f + wc2 * 0.05397f))), g = G / (1.0f + G);
+        const float wc = minf(PI * hz / fos, 1.414f);
+        const float G = std::tan(wc), inv1pG = 1.0f / (1.0f + G), g = G * inv1pG;
+        const float g2 = g * g, g3 = g2 * g, g4 = g2 * g2;
         const float k = cur[SM_K], hp = cur[SM_HPF];
+        const float invLin = 1.0f / (1.0f + k * g4);
         float yos[4];
         for (int q = 0; q < os; q++) {
             // CROSS MOD: VCO-2's last value modulates VCO-1's frequency. SYNC: VCO-1 resets VCO-2.
@@ -1297,13 +1338,37 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
             const float o2 = v.o2.tick(tab, wv2, minf(inc2, 0.45f), sync && wr1 ? wd1 : -1.0f, wr2, wd2);
             v.o2now = wv2.at(v.o2.ph);
             if (noise1)
-                o1 = rndF(v.seed);
+                o1 = rndF(v.seed) * nzScale;
             const float mix = cur[SM_G1] * o1 + cur[SM_G2] * o2;
             v.hpLow += hp * (mix - v.hpLow);
-            // A small noise lets the resonance self-oscillate from silence.
-            float u = (mix - v.hpLow) * DRIVE + 2e-5f * rndF(v.seed) - k * v.y4;
-            u = clampf(u, -1.5f, 1.5f);
-            u -= 0.148148f * u * u * u;
+            // Zero-delay-feedback (TPT) 4-pole ladder with cubic input saturation (Newton-Raphson solved).
+            const float xin = (mix - v.hpLow) * DRIVE + 2e-5f * rndF(v.seed);
+            float u = 0.0f;
+            if (k < 1e-5f) {
+                const float zc = clampf(xin, -1.5f, 1.5f);
+                u = zc - (4.0f / 27.0f) * zc * zc * zc;
+            } else {
+                const float S = (g3 * v.f[0] + g2 * v.f[1] + g * v.f[2] + v.f[3]) * inv1pG;
+                float y4 = (g4 * xin + S) * invLin;
+                bool solved = false;
+                for (int it = 0; it < 3; it++) {
+                    const float z = xin - k * y4;
+                    const float zc = clampf(z, -1.5f, 1.5f);
+                    const float uCur = zc - (4.0f / 27.0f) * zc * zc * zc;
+                    const float err = g4 * uCur + S - y4;
+                    if (std::fabs(err) < 1e-5f) {
+                        u = uCur;
+                        solved = true;
+                        break;
+                    }
+                    const float du = std::fabs(z) < 1.5f ? (1.0f - (4.0f / 9.0f) * zc * zc) : 0.0f;
+                    y4 -= err / (-k * du * g4 - 1.0f);
+                }
+                if (!solved) {
+                    const float zc = clampf(xin - k * y4, -1.5f, 1.5f);
+                    u = zc - (4.0f / 27.0f) * zc * zc * zc;
+                }
+            }
             float y2 = 0.0f;
             for (int st = 0; st < 4; st++) {
                 const float a = (u - v.f[st]) * g, y = a + v.f[st];
@@ -1370,8 +1435,9 @@ void Engine::chunk()
                   0.5f * (partOutL[LOWER][i] + partOutR[LOWER][i]) * s1;
     }
     chorus.process(dryL, dryR, outL, outR, CH, P[perfParam(CHORUS)], (float)P[perfParam(CE1_INTENSITY)] / 127.0f);
-    if (dl0 + dl1 > 0)
-        delay.process(send, outL, outR, CH, 15, P[partParam(lead, DELAY_TIME)], P[partParam(lead, DELAY_FEEDBACK)]);
+    const bool hasSend = dl0 + dl1 > 0;
+    if (hasSend || delay.hasTail())
+        delay.process(send, outL, outR, CH, 15, P[partParam(lead, DELAY_TIME)], P[partParam(lead, DELAY_FEEDBACK)], hasSend);
     // An 8 Hz DC blocker, then a soft clip on the output.
     for (int i = 0; i < CH; i++) {
         const float xl = outL[i], xr = outR[i];
