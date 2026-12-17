@@ -603,6 +603,73 @@ int main(int argc, char **argv)
         CHECK(polyMono.side == 0.0f, "POLY1 with unison spread 100%%: side %.6f (0 wanted)", polyMono.side);
     }
 
+    // Regressions: ZDF self-osc invariance, delay drain, prepare reset, >32 keys, OS bounds, hard-sync narrow pulse
+    {
+        auto selfOscPitch = [SR](int os) {
+            Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_SINE}, {MIX, 0}, {CUTOFF, 195}, {RESO, 255},
+                                              {HPF, 0}, {ENV_MOD, 0}, {KEY_FOLLOW, 0}, {ENV2_A, 0}, {ENV2_S, 255}}));
+            e.setQualityOverride(os);
+            e.noteOn(60, 1);
+            play(e, SR, 0.35f);
+            return pitchOf(e, SR);
+        };
+        const float f1 = selfOscPitch(1), f2 = selfOscPitch(2), f4 = selfOscPitch(4);
+        const float ct14 = f1 > 0.0f && f4 > 0.0f ? 1200.0f * std::log2(f1 / f4) : 9999.0f;
+        const float ct24 = f2 > 0.0f && f4 > 0.0f ? 1200.0f * std::log2(f2 / f4) : 9999.0f;
+        CHECK(std::fabs(ct14) < 15.0f && std::fabs(ct24) < 15.0f,
+              "ZDF self-osc OS drift: 1x=%.1f 2x=%.1f 4x=%.1f (%.1fct / %.1fct)", f1, f2, f4, ct14, ct24);
+
+        Engine &d = *fresh(SR, testPatch({{CUTOFF, 255}, {ENV2_A, 0}, {ENV2_D, 15}, {ENV2_S, 0}, {ENV2_R, 10},
+                                          {DELAY_LEVEL, 15}, {DELAY_TIME, 8}, {DELAY_FEEDBACK, 8}}));
+        d.noteOn(60, 127);
+        play(d, SR, 0.08f);
+        d.noteOff(60);
+        play(d, SR, 0.10f);
+        d.setParam(partParam(UPPER, DELAY_LEVEL), 0);
+        play(d, SR, 3.0f);
+        d.setParam(partParam(UPPER, DELAY_LEVEL), 15);
+        const Stats zombie = play(d, SR, 0.8f);
+        CHECK(zombie.peak < 0.01f, "delay zombie echo after 3s drain: peak %.4f", zombie.peak);
+
+        Engine &p = *fresh(SR, testPatch({{ASSIGN, AS_SOLO}}));
+        p.noteOn(60, 127);
+        play(p, SR, 0.05f);
+        p.prepare(SR);
+        p.noteOn(60, 127);
+        const Stats afterPrep = play(p, SR, 0.08f);
+        CHECK(afterPrep.rms > 0.01f, "prepare() mid-note silenced note 60 (rms %.5f)", afterPrep.rms);
+
+        Engine &k = *fresh(SR, testPatch({{ENV2_R, 0}}));
+        for (int n = 10; n < 60; n++) k.noteOn(n, 100);
+        for (int n = 10; n < 60; n++) k.noteOff(n);
+        play(k, SR, 0.4f);
+        CHECK(k.voicesSounding() == 0, "50-key release hung %d voices", k.voicesSounding());
+
+        for (int q : {-1, 0, 1, 2, 3, 4, 8, 16}) {
+            Engine &eq = *fresh(SR, testPatch({}));
+            eq.setQualityOverride(q);
+            eq.noteOn(60, 100);
+            const Stats st = play(eq, SR, 0.03f);
+            CHECK(!st.nan && st.rms > 0.005f, "qualityOverride=%d bad (nan=%d rms=%.4f)", q, st.nan, st.rms);
+        }
+
+        const float *btab = blepTables();
+        Osc osc;
+        Wave w;
+        w.set(SH_PULSE, 0.01f);
+        double mph = 0.0;
+        float maxHs = 0.0f;
+        for (int i = 0; i < 4096; i++) {
+            mph += 1300.0 / 44100.0;
+            float rst = -1.0f;
+            if (mph >= 1.0) { mph -= 1.0; rst = (float)(mph / (1300.0 / 44100.0)); }
+            int wr = 0; float wd = 0.0f;
+            const float s = osc.tick(btab, w, 4700.0f / 44100.0f, rst, wr, wd);
+            if (i > 512) maxHs = std::max(maxHs, std::fabs(s));
+        }
+        CHECK(maxHs < 0.35f, "hard-sync narrow pulse spike %.3f", maxHs);
+    }
+
     if (fails == 0)
         std::printf("all engine tests passed\n");
     return fails == 0 ? 0 : 1;

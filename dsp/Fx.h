@@ -29,12 +29,16 @@ struct DLine {
     }
     inline void push(float x)
     {
+        if (b.empty())
+            return;
         b[(size_t)w] = x;
         w = (w + 1) & (n - 1);
     }
-    inline float tap(int d) const { return b[(size_t)((w - 1 - d) & (n - 1))]; }
+    inline float tap(int d) const { return b.empty() ? 0.0f : b[(size_t)((w - 1 - d) & (n - 1))]; }
     inline float read(float d) const                 /* d samples back (>= 1), Hermite */
     {
+        if (b.size() < 4)
+            return 0.0f;
         d = clampf(d, 1.0f, (float)(n - 4));
         int i = (int)d;
         float f = d - (float)i;
@@ -141,28 +145,44 @@ public:
         line.clear();
         tone = 0.0f;
         timeNow = -1.0f;
+        tailSamples = 0;
     }
+    bool hasTail() const { return tailSamples > 0; }
     // level, time and feedback: the JP-08's 0..15 steps.
-    void process(const float *x, float *L, float *R, int n, int level, int time, int feedback)
+    void process(const float *x, float *L, float *R, int n, int level, int time, int feedback, bool hasSend = true)
     {
         const float target = 0.02f * std::pow(45.0f, (float)time / 15.0f) * sr;   // 20 ms to 0.9 s
         if (timeNow < 0.0f)
             timeNow = target;
         const float glide = 1.0f - std::exp(-1.0f / (0.05f * sr)), k = 1.0f - std::exp(-2.0f * PI * 6000.0f / sr);
-        const float lv = (float)(level * level) / 225.0f, fb = 0.85f * (float)feedback / 15.0f;
+        const float lv = hasSend ? (float)(level * level) / 225.0f : 0.0f;
+        const float fb = 0.85f * (float)feedback / 15.0f;
+        bool active = false;
         for (int i = 0; i < n; i++) {
             timeNow += (target - timeNow) * glide;   // a new TIME glides, so the pitch bends instead of a click
             const float echo = line.read(timeNow);
             tone += k * (echo - tone);
-            line.push(x[i] * lv + tone * fb);
+            const float in = (hasSend ? x[i] * lv : 0.0f) + tone * fb;
+            line.push(in);
             L[i] += echo;
             R[i] += echo;
+            if (std::fabs(echo) > 1e-6f || std::fabs(in) > 1e-6f)
+                active = true;
         }
         tone = flushDn(tone);
+        const int maxTail = (int)(MAX_SEC * sr) + 16;
+        if (active)
+            tailSamples = maxTail;
+        else if (tailSamples > 0) {
+            tailSamples = std::max(0, tailSamples - n);
+            if (tailSamples == 0)
+                clear();
+        }
     }
 
 private:
     DLine line;
     float sr = 44100.0f, tone = 0.0f, timeNow = -1.0f;
+    int tailSamples = 0;
 };
 } // namespace am
