@@ -1383,8 +1383,11 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
         float y = yos[0];
         if (os == 2)
             y = v.os1.down(yos[0], yos[1]);
-        if (os == 4)
-            y = v.os1.down(v.os2.down(yos[0], yos[1]), v.os2.down(yos[2], yos[3]));
+        if (os == 4) {
+            const float d0 = v.os2.down(yos[0], yos[1]);
+            const float d1 = v.os2.down(yos[2], yos[3]);
+            y = v.os1.down(d0, d1);
+        }
         const float o = softT(y * 0.8f) * (1.0f / 0.8f) * vca * VOICE_GAIN;
         lvl = maxf(lvl, vca);
         outL[s] += o * cur[SM_PANL];
