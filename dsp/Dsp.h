@@ -28,7 +28,10 @@ inline float fexp2(float x)
     p = p * f + 2.402264689e-01f;
     p = p * f + 6.931472057e-01f;
     p = p * f + 1.0f;
-    return std::ldexp(p, (int)fl);
+    const uint32_t bits = static_cast<uint32_t>(static_cast<int>(fl) + 127) << 23;
+    float scale = 0.0f;
+    std::memcpy(&scale, &bits, sizeof(scale));
+    return p * scale;
 }
 inline float flushDn(float x) { return std::fabs(x) < 1e-15f ? 0.0f : x; }
 inline uint32_t rndU(uint32_t &s)

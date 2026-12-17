@@ -1011,6 +1011,13 @@ void Am08Processor::prepareToPlay(double sampleRate, int samplesPerBlock)
     syncLatencyIfNeeded();
 }
 
+void Am08Processor::reset()
+{
+    engine.panic();
+    postFx_.reset();
+    safetyLimiter_.reset();
+}
+
 void Am08Processor::handleMidi(const juce::MidiMessage &m, bool ccConsumed)
 {
     const int ch = m.getChannel();
