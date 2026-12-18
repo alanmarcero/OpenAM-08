@@ -13,11 +13,11 @@ namespace col
 // the paint and print
 const juce::Colour face{0xff0c0c0f}, faceLit{0xff1d2027}, ear{0xff0f0f12}, orange{0xffde600a}, titleBox{0xff060608},
     legend{0xffe8edf2}, rule{0xfff0f4f8}, frame{0xff17171a};
-// the light: slider caps, lit keys, the LED, the LCD and the C2 strip
+// the light: slider caps, lit keys, the LED and the LCD
 const juce::Colour pipeCore{0xfffff1bd}, pipe{0xffff9420}, pipeRim{0xffc8470a}, pipeHalo{0xff5a0c03}, keyHot{0xfffec233},
     keyLit{0xffff9f4c}, keyEdge{0xfff5600c}, keyPeach{0xfffeb67b}, keyOffTop{0xff56637a}, keyOffBottom{0xff8d9fb7},
     keyRim{0xffc8d4e2}, ledCore{0xfffb8005}, ledEdge{0xffcf1d03}, ledOff{0xff1a0604}, dotLit{0xffff9a30}, dotGhost{0xff1b0e07},
-    glass{0xff070605}, strip{0xffea3707}, stripHot{0xffff6a1a}, stripOff{0xff11121e};
+    glass{0xff070605};
 }
 
 // The parts' sizes in panel units: the JP-08's, at 62 units to its slider pitch.
@@ -92,10 +92,6 @@ void drawDotMatrix(juce::Graphics &, juce::Rectangle<float> r, const juce::Strin
 juce::Rectangle<float> lcdGlass(juce::Rectangle<float> bezel);
 void drawLcdWindow(juce::Graphics &, juce::Rectangle<float> bezel);
 void drawLcdSheen(juce::Graphics &, juce::Rectangle<float> bezel);
-// The ribbon (paintBackground), then its light strip lit from a to b (0..1, 0 at the bottom).
-juce::Rectangle<float> ribbonPad(juce::Rectangle<float> r);
-void drawRibbon(juce::Graphics &, juce::Rectangle<float> r, bool centre);
-void drawRibbonLight(juce::Graphics &, juce::Rectangle<float> r, float a, float b, bool emissiveOnly = false);
 enum Icon { IC_SINE, IC_TRI, IC_SAW, IC_RSAW, IC_SQUARE, IC_PULSE, IC_NOISE };
 void drawWaveIcon(juce::Graphics &, juce::Rectangle<float> r, int shape);
 // ENV-1 POLARITY's envelope, upright or inverted.

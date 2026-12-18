@@ -12,7 +12,9 @@ using Panel = Am08Panel;
 namespace
 {
 constexpr double SHOW_FOR = 1.6;                       // seconds the LCD shows a touched control
-constexpr float EAR = 48.0f, LEFT = 88.0f, RIGHT = 1832.0f, CONTROLS = 428.0f;   // the rack ears; the print's edges; the rows' left edge
+constexpr float EAR = 48.0f, LEFT = 88.0f, RIGHT = 1832.0f, CONTROLS = 428.0f;   // the rack ears; the print's edges; row 3's control field
+// Rows 1 and 2 used to start at CONTROLS, beside the C1 and C2 ribbons. They now span the print.
+float ux(float x) { return LEFT + (x - CONTROLS) * ((RIGHT - LEFT) / (RIGHT - CONTROLS)); }
 constexpr float ROW[3] = {98.0f, 268.0f, 438.0f};      // the rows' header bands
 // down from a band's top: the names' capital tops and the centre line (row 3 has no sliders: its knobs sit lower, clear
 // of their names); up from the centre line: a switch title's capital top
@@ -358,59 +360,6 @@ private:
 struct EmissivePainter {
     virtual void paintEmissive(juce::Graphics &g) const = 0;
     virtual ~EmissivePainter() = default;
-};
-
-// ------------------------------------------------------------------------------ a ribbon ---
-// C1 lights its strip from the middle to the touch, C2 from the bottom.
-class Ribbon : public juce::Component, public Panel::Live, public EmissivePainter
-{
-public:
-    Ribbon(Panel &pn, bool pitchStrip, juce::Rectangle<float> area) : panel(pn), pitch(pitchStrip), value(pitchStrip ? 0.5f : 0.0f)
-    {
-        setBounds(area.toNearestInt());
-    }
-    void paintEmissive(juce::Graphics &g) const override
-    {
-        g.setOrigin(-getPosition());
-        drawRibbonLight(g, getBounds().toFloat(), pitch ? 0.5f : 0.0f, value, true);
-    }
-    void paint(juce::Graphics &g) override
-    {
-        g.setOrigin(-getPosition());
-        drawRibbonLight(g, getBounds().toFloat(), pitch ? 0.5f : 0.0f, value);
-    }
-    void poll() override {}
-    void mouseDown(const juce::MouseEvent &e) override { mouseDrag(e); }
-    void mouseDrag(const juce::MouseEvent &e) override
-    {
-        const auto pad = ribbonPad(getBounds().toFloat());
-        value = juce::jlimit(0.0f, 1.0f, 1.0f - (e.position.y + (float)getY() - pad.getY()) / pad.getHeight());
-        send();
-    }
-    void mouseUp(const juce::MouseEvent &) override
-    {
-        value = pitch ? 0.5f : 0.0f;
-        send();
-    }
-
-private:
-    void send()
-    {
-        auto m = juce::MidiMessage::controllerEvent(1, 1, (int)std::lround(value * 127.0f));
-        if (pitch) {
-            const int raw = juce::jlimit(0, 16383, (int)std::lround(value * 16383.0f));
-            panel.proc.pitchBendNow.store((float)(raw - 8192) / 8192.0f, std::memory_order_relaxed);
-            m = juce::MidiMessage::pitchWheel(1, raw);
-        }
-        if (!pitch)
-            panel.proc.modWheelNow.store(value, std::memory_order_relaxed);
-        panel.proc.uiMidi.addMessageToQueue(m.withTimeStamp(juce::Time::getMillisecondCounterHiRes() * 0.001));
-        if (auto *p = getParentComponent())
-            p->repaint();
-    }
-    Panel &panel;
-    bool pitch;
-    float value;
 };
 
 // Jupiter-8 inspired Roland pitch-bend (spring-return) and modulation wheels.
@@ -1271,6 +1220,10 @@ void Panel::namedLed(const juce::String &name, float cx, float capTop, std::func
 
 void Panel::header(float x0, float x1, int row, const juce::String &title)
 {
+    if (row < 2) {
+        x0 = ux(x0);
+        x1 = ux(x1);
+    }
     art([=](juce::Graphics &g) { drawHeader(g, {x0, ROW[row], x1 - x0, dim::band}, title); });
 }
 
@@ -1285,6 +1238,8 @@ void Panel::ladder(int row, float x0, float x1)
 
 void Panel::fader(int patch, float cx, int row, const juce::String &name, bool ownLadder)
 {
+    if (row < 2)
+        cx = ux(cx);
     const auto slot = juce::Rectangle<float>(dim::slotW, dim::slotH).withCentre({cx, ROW[row] + MID[row]});
     if (ownLadder)
         ladder(row, slot.getX() - dim::stub, slot.getRight() + dim::stub);
@@ -1297,6 +1252,8 @@ juce::Point<float> Panel::knob(int patch, int fixed, float cx, int row, const ju
                                const int *icons, float span)
 {
     // 30 degrees a step: a six-step scale from -60 to +90, as the JP-08's, the others even about the top
+    if (row < 2)
+        cx = ux(cx);
     const juce::Point<float> c(cx, ROW[row] + MID[row]);
     const int n = marks.size();
     const float step = n < 2 ? 0.0f : span > 0.0f ? span / (float)(n - 1) : 30.0f;
@@ -1339,6 +1296,8 @@ void Panel::dots(juce::Point<float> c, const std::vector<float> &degrees)
 
 juce::Rectangle<float> Panel::slide(int patch, int fixed, float cx, int row)
 {
+    if (row < 2)
+        cx = ux(cx);
     const auto bezel = add<Slide>(*this, patch, fixed, juce::Point<float>(cx, ROW[row] + MID[row]))->bezel;
     art([bezel](juce::Graphics &g) { drawSwitchBezel(g, bezel); });
     return bezel;
@@ -1403,21 +1362,11 @@ void Panel::build()
         drawRule(g, {{LEFT, 82.0f}, {RIGHT, 82.0f}}, dim::frameRule);
     });
 
-    const auto c1 = juce::Rectangle<float>(LEFT, ROW[0], 135.0f, 308.0f), c2 = c1.translated(162.0f, 0.0f);
-    art([c1, c2](juce::Graphics &g) {
-        drawRibbon(g, c1, true);
-        drawRibbon(g, c2, false);
-    });
-    add<Ribbon>(*this, true, c1);
-    add<Ribbon>(*this, false, c2);
-    text("C1", c1.getCentreX(), c1.getBottom() + 8.0f);
-    text("C2", c2.getCentreX(), c2.getBottom() + 8.0f);
-
     // ------------------------------------------------------------------- row 1 ---
     header(CONTROLS, 698, 0, "LFO");
     fader(LFO_RATE, 460, 0, "");
     // From RATE 192 (10 Hz), the 30 Hz poll cannot show the blink. DELAY TIME holds the LFO at 0.
-    namedLed("RATE", 460, ROW[0] + NAME, [this] {
+    namedLed("RATE", ux(460.0f), ROW[0] + NAME, [this] {
         const int part = proc.editPart.load();
         const float lfo = proc.lfoNow[part].load();
         if (proc.value(partParam(part, LFO_RATE)) < 192)
@@ -1450,13 +1399,14 @@ void Panel::build()
         });
     }
     fader(PWM, 939, 0, "");
-    text("PULSE WIDTH MOD", (939.0f + 1004.0f) * 0.5f, ROW[0] + NAME);
+    text("PULSE WIDTH MOD", (ux(939.0f) + ux(1004.0f)) * 0.5f, ROW[0] + NAME);
     {
         // PWM's source: the ladder's middle line runs on toward the switch's middle position
         const auto src = slide(PWM_SRC, -1, 1004, 0);
         twoWay(src, "", "LFO", "ENV-1");
         text("M", src.getRight() + 4.0f, r1 - dim::legend * 0.5f, juce::Justification::left);
-        art([src, r1](juce::Graphics &g) { drawRule(g, {{939.0f + dim::slotW * 0.5f + dim::stub, r1}, {src.getX() - 4.8f, r1}}); });
+        const float pwmRight = ux(939.0f) + dim::slotW * 0.5f + dim::stub;
+        art([src, r1, pwmRight](juce::Graphics &g) { drawRule(g, {{pwmRight, r1}, {src.getX() - 4.8f, r1}}); });
     }
 
     header(1041, 1339, 0, "VCO-1");
@@ -1504,7 +1454,8 @@ void Panel::build()
             drawLines(g, arc, dim::thin);
         });
     }
-    art([](juce::Graphics &g) { drawMiniHeader(g, {1745.0f, ROW[0], RIGHT - 1745.0f, dim::band}, "VCO-1", "VCO-2"); });
+    const float mixHead = ux(1745.0f);
+    art([mixHead](juce::Graphics &g) { drawMiniHeader(g, {mixHead, ROW[0], RIGHT - mixHead, dim::band}, "VCO-1", "VCO-2"); });
     dots(knob(MIX, -1, 1791, 0, "SOURCE MIX"), POT);
 
     // ------------------------------------------------------------------- row 2 ---
@@ -1512,7 +1463,7 @@ void Panel::build()
     fader(HPF, 460, 1, "CUTOFF");
 
     header(500, 981, 1, "VCF");
-    ladder(1, 533.0f - dim::slotW * 0.5f - dim::stub, 606.0f + dim::slotW * 0.5f + dim::stub);
+    ladder(1, ux(533.0f) - dim::slotW * 0.5f - dim::stub, ux(606.0f) + dim::slotW * 0.5f + dim::stub);
     fader(CUTOFF, 533, 1, "CUTOFF", false);
     fader(RESO, 606, 1, "RES", false);
     twoWay(slide(SLOPE, -1, 671, 1), "SLOPE", juce::CharPointer_UTF8("\xe2\x88\x92" "12dB"), juce::CharPointer_UTF8("\xe2\x88\x92" "24dB"));
@@ -1526,7 +1477,7 @@ void Panel::build()
     fourWay(slide(AMP_LFO_MOD, -1, 1077, 1), "LFO MOD", {"3", "2", "1", "0"});
 
     header(1124, 1447, 1, "ENV-1");
-    ladder(1, 1142.0f - dim::slotW * 0.5f - dim::stub, 1361.0f + dim::slotW * 0.5f + dim::stub);
+    ladder(1, ux(1142.0f) - dim::slotW * 0.5f - dim::stub, ux(1361.0f) + dim::slotW * 0.5f + dim::stub);
     fader(ENV1_A, 1142, 1, "A", false);
     fader(ENV1_D, 1215, 1, "D", false);
     fader(ENV1_S, 1288, 1, "S", false);
@@ -1542,7 +1493,7 @@ void Panel::build()
     }
 
     header(1454, RIGHT, 1, "ENV-2");
-    ladder(1, 1491.0f - dim::slotW * 0.5f - dim::stub, 1710.0f + dim::slotW * 0.5f + dim::stub);
+    ladder(1, ux(1491.0f) - dim::slotW * 0.5f - dim::stub, ux(1710.0f) + dim::slotW * 0.5f + dim::stub);
     fader(ENV2_A, 1491, 1, "A", false);
     fader(ENV2_D, 1564, 1, "D", false);
     fader(ENV2_S, 1637, 1, "S", false);
@@ -1596,7 +1547,7 @@ void Panel::build()
     dots(knob(DELAY_FEEDBACK, -1, 1790, 2, "FEEDBACK"), POT);
 
     // ------------------------------------------------------------------ the keys ---
-    // four cells between two rules: VOLUME (its divider in the ribbons' gutter), PATCH NUMBER, the LCD module, PATCH PRESET
+    // four cells between two rules: VOLUME, PATCH NUMBER, the LCD module, PATCH PRESET
     // and the part keys
     art([](juce::Graphics &g) {
         for (float y : {BLOCK_TOP, BLOCK_BOTTOM})

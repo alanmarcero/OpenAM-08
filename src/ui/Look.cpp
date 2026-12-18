@@ -174,8 +174,8 @@ static void place(Graphics &g, const Image &im, Point<float> corner, float sc)
 /* ---------------------------------------------------------------------------- the textures --- */
 enum Texture { TX_FACE, TX_SAND, TX_BRUSH };
 
-// A tile of a finish at the pixel density it is shown at, from a fixed seed: the face's satin grain, the ribbon pads'
-// sandblast, the ears' brushing.
+// A tile of a finish at the pixel density it is shown at, from a fixed seed: the face's satin grain, a sandblast,
+// the ears' brushing.
 static const Image &texture(int kind, float sc)
 {
     if (auto it = get().images.find(key(kind, sc)); it != get().images.end())
@@ -772,110 +772,6 @@ void drawLcdSheen(Graphics &g, Rectangle<float> bezel)
     g.fillPath(band);
     g.setColour(Colours::white.withAlpha(0.07f));
     g.fillRect(glass.withHeight(1.0f).reduced(4.0f, 0.0f));
-}
-
-/* ------------------------------------------------------------------------------ the ribbon --- */
-// Its cross-section, left to right: rim and band 15, the well's wall 15, the pad 56, the wall 14.5, a band 9.6, the light
-// strip 13, a band 9.6 and the rim; the walls are 12 at the pad's ends.
-Rectangle<float> ribbonPad(Rectangle<float> r) { return {r.getX() + 30.0f, r.getY() + 25.0f, 56.0f, r.getHeight() - 50.0f}; }
-static Rectangle<float> ribbonStrip(Rectangle<float> r) { return {r.getX() + 110.0f, r.getY() + 25.0f, 13.0f, r.getHeight() - 50.0f}; }
-
-void drawRibbon(Graphics &g, Rectangle<float> r, bool centre)
-{
-    const float rad = 9.6f;
-    softShadow(g, r, rad, 9.0f, 0.6f);
-    g.setGradientFill(ColourGradient(Colour(0xff1c1d22), r.getX(), r.getY(), Colour(0xff0a0a0c), r.getRight(), r.getY() + r.getWidth() * 2.5f, false));
-    g.fillRoundedRectangle(r, rad);
-    g.setGradientFill(ColourGradient(Colours::white.withAlpha(0.45f), r.getX(), r.getY(), Colours::white.withAlpha(0.03f), r.getRight(), r.getY() + 160.0f, false));
-    g.drawRoundedRectangle(r.reduced(0.6f), rad - 0.5f, 1.0f);
-    g.setColour(Colours::black.withAlpha(0.7f));
-    g.drawRoundedRectangle(r, rad, 0.7f);
-    // the well round the pad: its walls slope down to it, the near ones (top, left) in shade, the far ones lit
-    const auto pad = ribbonPad(r);
-    const Rectangle<float> well(r.getX() + 15.0f, r.getY() + 13.0f, 85.5f, r.getHeight() - 26.0f);
-    const auto wall = [&g](Point<float> a, Point<float> b, Point<float> c, Point<float> d, Colour c0, Colour c1, Point<float> p0, Point<float> p1) {
-        Path p;
-        p.addQuadrilateral(a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y);
-        g.setGradientFill(ColourGradient(c0, p0, c1, p1, false));
-        g.fillPath(p);
-    };
-    wall(well.getTopLeft(), well.getTopRight(), pad.getTopRight(), pad.getTopLeft(), Colour(0xff040405), Colour(0xff0a0a0c), well.getTopLeft(),
-         pad.getTopLeft());
-    wall(well.getTopLeft(), pad.getTopLeft(), pad.getBottomLeft(), well.getBottomLeft(), Colour(0xff050506), Colour(0xff0c0d0f), well.getTopLeft(),
-         pad.getTopLeft());
-    wall(pad.getBottomLeft(), pad.getBottomRight(), well.getBottomRight(), well.getBottomLeft(), Colour(0xff1c1e23), Colour(0xff2c2f35), pad.getBottomLeft(),
-         well.getBottomLeft());
-    wall(pad.getTopRight(), well.getTopRight(), well.getBottomRight(), pad.getBottomRight(), Colour(0xff141518), Colour(0xff202226), pad.getTopRight(),
-         well.getTopRight());
-    // the pad: sandblasted, a soft reflection toward the light, a shadow under its top edge
-    g.setColour(Colour(0xff27292f));
-    g.fillRect(pad);
-    fillTexture(g, pad, TX_SAND);
-    g.setGradientFill(ColourGradient(Colours::white.withAlpha(0.1f), pad.getX(), pad.getY(), Colours::transparentWhite, pad.getRight(), pad.getY() + 180.0f, false));
-    g.fillRect(pad);
-    g.setGradientFill(ColourGradient(Colours::transparentBlack, 0.0f, pad.getY(), Colours::black.withAlpha(0.3f), 0.0f, pad.getBottom(), false));
-    g.fillRect(pad);
-    g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.5f), 0.0f, pad.getY(), Colours::transparentBlack, 0.0f, pad.getY() + 7.0f, false));
-    g.fillRect(pad.withHeight(7.0f));
-    g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.35f), pad.getX(), 0.0f, Colours::transparentBlack, pad.getX() + 4.0f, 0.0f, false));
-    g.fillRect(pad.withWidth(4.0f));
-    // the light strip: a glossy dark channel, a specular streak down its left side, a clear dot at its top
-    const auto strip = ribbonStrip(r);
-    g.setColour(Colour(0xff040405));
-    g.fillRoundedRectangle(strip.expanded(1.3f), 7.8f);
-    g.setColour(col::stripOff);
-    g.fillRoundedRectangle(strip, 6.5f);
-    g.setColour(Colours::white.withAlpha(0.18f));
-    g.fillRoundedRectangle(Rectangle<float>(strip.getX() + 2.4f, strip.getY() + 7.0f, 1.6f, strip.getHeight() - 14.0f), 0.8f);
-    const Point<float> dot(strip.getCentreX(), r.getY() + 14.0f);
-    g.setColour(Colour(0xff050506));
-    g.fillEllipse(circle(dot, 3.6f));
-    g.setGradientFill(ColourGradient(Colours::white.withAlpha(0.75f), dot.x - 1.0f, dot.y - 1.2f, Colours::white.withAlpha(0.05f), dot.x + 2.5f, dot.y + 2.5f, true));
-    g.fillEllipse(circle(dot, 2.9f));
-    if (!centre)
-        return;
-    // the pitch ribbon's middle: a tick on the band each side of the well
-    for (auto x : {Range<float>(r.getX() + 4.0f, r.getX() + 12.0f), Range<float>(well.getRight() + 1.8f, strip.getX() - 1.8f)})
-        drawRule(g, {{x.getStart(), pad.getCentreY()}, {x.getEnd(), pad.getCentreY()}});
-}
-
-void drawRibbonLight(Graphics &g, Rectangle<float> r, float a, float b, bool emissiveOnly)
-{
-    // the strip lit from a to the held point b and fading past it: its light on the channel's rim, the strip, a hotter
-    // left third and a pale core line
-    if (std::abs(b - a) < 0.004f)
-        return;
-    const auto s = ribbonStrip(r);
-    const float ya = s.getBottom() - jlimit(0.0f, 1.0f, a) * s.getHeight(), yb = s.getBottom() - jlimit(0.0f, 1.0f, b) * s.getHeight();
-    if (emissiveOnly) {
-        const auto core = Rectangle<float>::leftTopRightBottom(s.getX(), jmin(ya, yb), s.getRight(), jmax(ya, yb));
-        g.setColour(Colour(0xFFFF5A12));
-        g.fillRect(core);
-        g.setColour(Colour(0xFFFFF0E0));
-        g.fillRect(core.withX(s.getX() + 2.8f).withWidth(1.6f));
-        return;
-    }
-    const float end = yb + (yb < ya ? -40.0f : 40.0f);
-    const auto span = Rectangle<float>::leftTopRightBottom(s.getX(), jmin(ya, end), s.getRight(), jmax(ya, end));
-    const auto along = [ya, yb, end](Colour c) {
-        ColourGradient gr(c, 0.0f, ya, c.withAlpha(0.0f), 0.0f, end, false);
-        gr.addColour((double)(std::abs(yb - ya) / std::abs(end - ya)), c);
-        return gr;
-    };
-    Graphics::ScopedSaveState st(g);
-    Path channel, lit;
-    channel.addRoundedRectangle(s.expanded(1.5f), 7.5f);
-    lit.addRoundedRectangle(s, 6.5f);
-    g.reduceClipRegion(channel);
-    g.setGradientFill(along(col::strip.withAlpha(0.35f)));
-    g.fillRect(span.expanded(1.5f, 0.0f));
-    g.reduceClipRegion(lit);
-    g.setGradientFill(along(col::strip));
-    g.fillRect(span);
-    g.setGradientFill(along(col::stripHot));
-    g.fillRect(span.withX(s.getX() + 1.5f).withWidth(s.getWidth() * 0.4f));
-    g.setGradientFill(along(col::keyPeach.withAlpha(0.7f)));
-    g.fillRect(span.withX(s.getX() + 2.8f).withWidth(1.6f));
 }
 
 /* ------------------------------------------------------------------------------- the icons --- */

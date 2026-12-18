@@ -1145,7 +1145,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     }
     v.drift += (v.driftTo - v.drift) * (1.0f - std::exp(-dt / 0.4f));
 
-    // modS: the C2 ribbon's vibrato.
+    // modS: the mod wheel's vibrato.
     const float lfo = ps.lfoOut;
     const int dst = Q[OSC_MOD_DST];
     const bool to1 = dst != MD_VCO2, to2 = dst != MD_VCO1;
