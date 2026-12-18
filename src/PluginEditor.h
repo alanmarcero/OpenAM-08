@@ -67,7 +67,7 @@ private:
     // or icons where icons[i] >= 0); none: a pot. Returns its centre.
     juce::Point<float> knob(int patch, int fixed, float cx, int row, const juce::String &title, const juce::StringArray &marks = {},
                             const int *icons = nullptr, float span = 0.0f);
-    void dots(juce::Point<float> c, const std::vector<float> &degrees);
+    void dots(juce::Point<float> c, const std::vector<float> &degrees, float ring = amui::dim::dotRing);
     // A slide switch on its row's centre line; returns its bezel. Its words: a title on the switch-title line and a word
     // above and below the bezel, or four words beside it.
     juce::Rectangle<float> slide(int patch, int fixed, float cx, int row);
