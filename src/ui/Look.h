@@ -83,11 +83,11 @@ void drawSwitchLever(juce::Graphics &, juce::Rectangle<float> bezel, float stop)
 void drawKeyWell(juce::Graphics &, juce::Rectangle<float> face);
 void drawKey(juce::Graphics &, juce::Rectangle<float> face, bool lit, bool down, bool over);
 // level: 0..1.
-void drawLed(juce::Graphics &, juce::Point<float> c, float level);
+void drawLed(juce::Graphics &, juce::Point<float> c, float level, bool emissiveOnly = false);
 /* lines of cols characters in LcdFont.h's dots, as large as fits r in whole pixels and centred: the lit dots with their
  * glow, the unlit ones in their own colour (an LCD's ghost grid) */
 void drawDotMatrix(juce::Graphics &, juce::Rectangle<float> r, const juce::StringArray &lines, int cols, juce::Colour lit,
-                   juce::Colour unlit);
+                   juce::Colour unlit, bool emissiveOnly = false);
 // The LCD module: its bezel and glass (paintBackground), then the glass's reflection over the dots.
 juce::Rectangle<float> lcdGlass(juce::Rectangle<float> bezel);
 void drawLcdWindow(juce::Graphics &, juce::Rectangle<float> bezel);
@@ -95,7 +95,7 @@ void drawLcdSheen(juce::Graphics &, juce::Rectangle<float> bezel);
 // The ribbon (paintBackground), then its light strip lit from a to b (0..1, 0 at the bottom).
 juce::Rectangle<float> ribbonPad(juce::Rectangle<float> r);
 void drawRibbon(juce::Graphics &, juce::Rectangle<float> r, bool centre);
-void drawRibbonLight(juce::Graphics &, juce::Rectangle<float> r, float a, float b);
+void drawRibbonLight(juce::Graphics &, juce::Rectangle<float> r, float a, float b, bool emissiveOnly = false);
 enum Icon { IC_SINE, IC_TRI, IC_SAW, IC_RSAW, IC_SQUARE, IC_PULSE, IC_NOISE };
 void drawWaveIcon(juce::Graphics &, juce::Rectangle<float> r, int shape);
 // ENV-1 POLARITY's envelope, upright or inverted.

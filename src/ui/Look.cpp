@@ -658,20 +658,25 @@ void drawKey(Graphics &g, Rectangle<float> face, bool lit, bool down, bool over)
 }
 
 /* --------------------------------------------------------------------------------- the LED --- */
-void drawLed(Graphics &g, Point<float> c, float level)
+void drawLed(Graphics &g, Point<float> c, float level, bool emissiveOnly)
 {
     level = jlimit(0.0f, 1.0f, level);
     const float r = 3.9f;
+    if (emissiveOnly) {
+        if (level <= 0.04f)
+            return;
+        g.setColour(Colour(0xFFFF6A1A));
+        g.fillEllipse(circle(c, r));
+        g.setColour(Colour(0xFFFFF6EA));
+        g.fillEllipse(circle(c, r * 0.38f));
+        return;
+    }
     g.setColour(Colour(0xff020203));
     g.fillEllipse(circle(c, r + 1.8f));
     Path lip;
     lip.addCentredArc(c.x, c.y, r + 1.4f, r + 1.4f, 0.0f, 1.2f, 3.6f, true);
     g.setColour(Colours::white.withAlpha(0.18f));
     g.strokePath(lip, PathStrokeType(0.8f));
-    if (level > 0.0f) {
-        setGlow(g, c, 14.0f, 14.0f, col::ledCore.withAlpha(0.5f * level), col::ledCore.withAlpha(0.0f));
-        g.fillEllipse(circle(c, 14.0f));
-    }
     ColourGradient lens(col::ledOff.brighter(0.5f).interpolatedWith(col::pipeCore, level), c.x - r * 0.25f, c.y - r * 0.3f,
                         col::ledOff.interpolatedWith(col::ledEdge, level), c.x + r, c.y + r, true);
     lens.addColour(0.45, col::ledOff.interpolatedWith(col::ledCore, level));
@@ -682,7 +687,7 @@ void drawLed(Graphics &g, Point<float> c, float level)
 }
 
 /* --------------------------------------------------------------------------------- the LCD --- */
-void drawDotMatrix(Graphics &g, Rectangle<float> r, const StringArray &lines, int cols, Colour lit, Colour unlit)
+void drawDotMatrix(Graphics &g, Rectangle<float> r, const StringArray &lines, int cols, Colour lit, Colour unlit, bool emissiveOnly)
 {
     /* square dots, a character five across and a dot apart, the lines a dot and a half apart; the pitch, the dots and the
      * origin in whole pixels, so every dot comes out the same */
@@ -711,12 +716,13 @@ void drawDotMatrix(Graphics &g, Rectangle<float> r, const StringArray &lines, in
             (on ? ink : ghost).addRectangle(x0 + (float)x * pitch, top, dot, dot);
         }
     }
-    // the unlit grid, then the lit dots' bloom in the glass, their glow in the crystal and the dots
+    if (emissiveOnly) {
+        g.setColour(Colour(0xFFFFB060));
+        g.fillPath(ink);
+        return;
+    }
     g.setColour(unlit);
     g.fillPath(ghost);
-    DropShadow(lit.withAlpha(0.55f), 4, {}).drawForPath(g, ink);
-    g.setColour(lit.withAlpha(0.22f));
-    g.strokePath(ink, PathStrokeType(2.0f / sc));
     g.setColour(lit);
     g.fillPath(ink);
 }
@@ -833,7 +839,7 @@ void drawRibbon(Graphics &g, Rectangle<float> r, bool centre)
         drawRule(g, {{x.getStart(), pad.getCentreY()}, {x.getEnd(), pad.getCentreY()}});
 }
 
-void drawRibbonLight(Graphics &g, Rectangle<float> r, float a, float b)
+void drawRibbonLight(Graphics &g, Rectangle<float> r, float a, float b, bool emissiveOnly)
 {
     // the strip lit from a to the held point b and fading past it: its light on the channel's rim, the strip, a hotter
     // left third and a pale core line
@@ -841,6 +847,14 @@ void drawRibbonLight(Graphics &g, Rectangle<float> r, float a, float b)
         return;
     const auto s = ribbonStrip(r);
     const float ya = s.getBottom() - jlimit(0.0f, 1.0f, a) * s.getHeight(), yb = s.getBottom() - jlimit(0.0f, 1.0f, b) * s.getHeight();
+    if (emissiveOnly) {
+        const auto core = Rectangle<float>::leftTopRightBottom(s.getX(), jmin(ya, yb), s.getRight(), jmax(ya, yb));
+        g.setColour(Colour(0xFFFF5A12));
+        g.fillRect(core);
+        g.setColour(Colour(0xFFFFF0E0));
+        g.fillRect(core.withX(s.getX() + 2.8f).withWidth(1.6f));
+        return;
+    }
     const float end = yb + (yb < ya ? -40.0f : 40.0f);
     const auto span = Rectangle<float>::leftTopRightBottom(s.getX(), jmin(ya, end), s.getRight(), jmax(ya, end));
     const auto along = [ya, yb, end](Colour c) {

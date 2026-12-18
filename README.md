@@ -21,6 +21,7 @@ All plugins in this collection are in beta. The Windows build is the main releas
 - Onboard effects: JUNO-106 chorus (I, II, I+II), CE-1 chorus with INTENSITY, and JP-08 delay (LEVEL, TIME, FEEDBACK).
 - Jupiter-8-inspired 61-key onscreen keyboard (C2-C7) with `BENDER / MOD` spring-return PITCH wheel and latching MOD wheel synced with the upper C1/C2 touch ribbons and incoming MIDI.
 - Starts with the JP-08 MIDI CC chart mapped to UPPER (CC 74 VCF CUTOFF, CC 71 RESONANCE, and the full chart), plus right-click or Alt-click on any control for Lock Param, CC Assignment, and Value submenus.
+- Optical bloom on the LEDs, the LCD, and a held ribbon. The panel paint stays matte.
 
 ## Screenshots
 

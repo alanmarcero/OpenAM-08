@@ -354,14 +354,25 @@ private:
     bool shownLit = false, held = false, right = false;
 };
 
+// a lamp the panel blooms. The pass paints only this core; the part itself stays in paint().
+struct EmissivePainter {
+    virtual void paintEmissive(juce::Graphics &g) const = 0;
+    virtual ~EmissivePainter() = default;
+};
+
 // ------------------------------------------------------------------------------ a ribbon ---
 // C1 lights its strip from the middle to the touch, C2 from the bottom.
-class Ribbon : public juce::Component, public Panel::Live
+class Ribbon : public juce::Component, public Panel::Live, public EmissivePainter
 {
 public:
     Ribbon(Panel &pn, bool pitchStrip, juce::Rectangle<float> area) : panel(pn), pitch(pitchStrip), value(pitchStrip ? 0.5f : 0.0f)
     {
         setBounds(area.toNearestInt());
+    }
+    void paintEmissive(juce::Graphics &g) const override
+    {
+        g.setOrigin(-getPosition());
+        drawRibbonLight(g, getBounds().toFloat(), pitch ? 0.5f : 0.0f, value, true);
     }
     void paint(juce::Graphics &g) override
     {
@@ -394,7 +405,8 @@ private:
         if (!pitch)
             panel.proc.modWheelNow.store(value, std::memory_order_relaxed);
         panel.proc.uiMidi.addMessageToQueue(m.withTimeStamp(juce::Time::getMillisecondCounterHiRes() * 0.001));
-        repaint();
+        if (auto *p = getParentComponent())
+            p->repaint();
     }
     Panel &panel;
     bool pitch;
@@ -711,7 +723,7 @@ private:
 };
 
 // -------------------------------------------------------------------------------- an LED ---
-class Led : public juce::Component, public Panel::Live
+class Led : public juce::Component, public Panel::Live, public EmissivePainter
 {
 public:
     Led(juce::Point<float> centre, std::function<float()> l) : c(centre), level(std::move(l))
@@ -720,6 +732,11 @@ public:
 
         // The glow box overlaps the RATE fader's slot.
         setInterceptsMouseClicks(false, false);
+    }
+    void paintEmissive(juce::Graphics &g) const override
+    {
+        g.setOrigin(-getPosition());
+        drawLed(g, c, shown, true);
     }
     void paint(juce::Graphics &g) override
     {
@@ -731,7 +748,8 @@ public:
         const float v = level();
         if (std::abs(v - shown) > 0.02f) {
             shown = v;
-            repaint();
+            if (auto *p = getParentComponent())
+                p->repaint();
         }
     }
 
@@ -744,10 +762,17 @@ private:
 // --------------------------------------------------------------------------------- the LCD ---
 // Its bounds are the module's bezel; the background holds the bezel and glass, this paints the characters and the
 // glass's reflection.
-class Lcd : public juce::Component
+class Lcd : public juce::Component, public EmissivePainter
 {
 public:
     Lcd(Panel &pn, juce::Rectangle<float> bezelArea) : panel(pn), bezel(bezelArea) { setBounds(bezel.getSmallestIntegerContainer()); }
+    void paintEmissive(juce::Graphics &g) const override
+    {
+        g.setOrigin(-getPosition());
+        const auto glass = lcdGlass(bezel);
+        drawDotMatrix(g, juce::Rectangle<float>(357.0f, 52.5f).withCentre(glass.getCentre()), {panel.lcdLine(0), panel.lcdLine(1)}, 20,
+                      col::dotLit, col::dotGhost, true);
+    }
     void paint(juce::Graphics &g) override
     {
         g.setOrigin(-getPosition());
@@ -773,6 +798,120 @@ private:
 const int LFO_ICONS[NLFOWAVE] = {IC_SINE, IC_TRI, IC_RSAW, IC_SQUARE, -1, IC_NOISE};
 const int VCO1_ICONS[NOSC1WAVE] = {IC_SINE, IC_TRI, IC_SAW, IC_PULSE, IC_SQUARE, IC_NOISE};
 const int VCO2_ICONS[NOSC2WAVE] = {IC_SINE, IC_SAW, IC_PULSE, IC_SINE, IC_SAW, IC_PULSE};
+
+void blurAxis(juce::Image &src, juce::Image &dst, int radius, bool horizontal)
+{
+    const int w = src.getWidth();
+    const int h = src.getHeight();
+    const int win = radius * 2 + 1;
+    juce::Image::BitmapData srcData(src, juce::Image::BitmapData::readOnly);
+    juce::Image::BitmapData dstData(dst, juce::Image::BitmapData::writeOnly);
+    if (horizontal) {
+        for (int y = 0; y < h; ++y) {
+            const auto *row = reinterpret_cast<const juce::PixelARGB *>(srcData.getLinePointer(y));
+            auto *out = reinterpret_cast<juce::PixelARGB *>(dstData.getLinePointer(y));
+            int accR = 0, accG = 0, accB = 0;
+            for (int i = -radius; i <= radius; ++i) {
+                const auto &px = row[std::clamp(i, 0, w - 1)];
+                accR += px.getRed();
+                accG += px.getGreen();
+                accB += px.getBlue();
+            }
+            for (int x = 0; x < w; ++x) {
+                out[x].setARGB(255, (juce::uint8)((accR + win / 2) / win), (juce::uint8)((accG + win / 2) / win), (juce::uint8)((accB + win / 2) / win));
+                const auto &removePx = row[std::clamp(x - radius, 0, w - 1)];
+                const auto &addPx = row[std::clamp(x + radius + 1, 0, w - 1)];
+                accR += addPx.getRed() - removePx.getRed();
+                accG += addPx.getGreen() - removePx.getGreen();
+                accB += addPx.getBlue() - removePx.getBlue();
+            }
+        }
+        return;
+    }
+    for (int x = 0; x < w; ++x) {
+        int accR = 0, accG = 0, accB = 0;
+        for (int i = -radius; i <= radius; ++i) {
+            const auto *row = reinterpret_cast<const juce::PixelARGB *>(srcData.getLinePointer(std::clamp(i, 0, h - 1)));
+            accR += row[x].getRed();
+            accG += row[x].getGreen();
+            accB += row[x].getBlue();
+        }
+        for (int y = 0; y < h; ++y) {
+            auto *out = reinterpret_cast<juce::PixelARGB *>(dstData.getLinePointer(y));
+            out[x].setARGB(255, (juce::uint8)((accR + win / 2) / win), (juce::uint8)((accG + win / 2) / win), (juce::uint8)((accB + win / 2) / win));
+            const auto *removeRow = reinterpret_cast<const juce::PixelARGB *>(srcData.getLinePointer(std::clamp(y - radius, 0, h - 1)));
+            const auto *addRow = reinterpret_cast<const juce::PixelARGB *>(srcData.getLinePointer(std::clamp(y + radius + 1, 0, h - 1)));
+            accR += addRow[x].getRed() - removeRow[x].getRed();
+            accG += addRow[x].getGreen() - removeRow[x].getGreen();
+            accB += addRow[x].getBlue() - removeRow[x].getBlue();
+        }
+    }
+}
+
+void compositeBloom(juce::Image &frame, const juce::Image &bloom, float gain)
+{
+    const int fw = frame.getWidth(), fh = frame.getHeight(), bw = bloom.getWidth(), bh = bloom.getHeight();
+    juce::Image::BitmapData frameData(frame, juce::Image::BitmapData::readWrite);
+    juce::Image::BitmapData bloomData(bloom, juce::Image::BitmapData::readOnly);
+    for (int y = 0; y < fh; ++y) {
+        auto *frameRow = reinterpret_cast<juce::PixelARGB *>(frameData.getLinePointer(y));
+        const float sy = (float(y) + 0.5f) * float(bh) / float(fh) - 0.5f;
+        const int y0 = std::clamp((int)std::floor(sy), 0, bh - 1);
+        const int y1 = std::min(y0 + 1, bh - 1);
+        const float fy = std::clamp(sy - std::floor(sy), 0.0f, 1.0f);
+        const auto *row0 = reinterpret_cast<const juce::PixelARGB *>(bloomData.getLinePointer(y0));
+        const auto *row1 = reinterpret_cast<const juce::PixelARGB *>(bloomData.getLinePointer(y1));
+        for (int x = 0; x < fw; ++x) {
+            const float sx = (float(x) + 0.5f) * float(bw) / float(fw) - 0.5f;
+            const int x0 = std::clamp((int)std::floor(sx), 0, bw - 1);
+            const int x1 = std::min(x0 + 1, bw - 1);
+            const float fx = std::clamp(sx - std::floor(sx), 0.0f, 1.0f);
+            const float w00 = (1.0f - fx) * (1.0f - fy), w10 = fx * (1.0f - fy), w01 = (1.0f - fx) * fy, w11 = fx * fy;
+            const float br = row0[x0].getRed() * w00 + row0[x1].getRed() * w10 + row1[x0].getRed() * w01 + row1[x1].getRed() * w11;
+            const float bg = row0[x0].getGreen() * w00 + row0[x1].getGreen() * w10 + row1[x0].getGreen() * w01 + row1[x1].getGreen() * w11;
+            const float bb = row0[x0].getBlue() * w00 + row0[x1].getBlue() * w10 + row1[x0].getBlue() * w01 + row1[x1].getBlue() * w11;
+            if (br + bg + bb < 36.0f)
+                continue;
+            frameRow[x].setARGB(255, (juce::uint8)std::min(255, frameRow[x].getRed() + (int)(br * gain)),
+                                (juce::uint8)std::min(255, frameRow[x].getGreen() + (int)(bg * gain)),
+                                (juce::uint8)std::min(255, frameRow[x].getBlue() + (int)(bb * gain)));
+        }
+    }
+}
+
+// Two short passes, lamps only. Panel paint stays matte: the orange caps and silkscreen are not emitters.
+void addEmissiveBloom(juce::Image &frame, juce::Image &bloomSrc, juce::Image &bloomTmp, const juce::Component &panel)
+{
+    const int bw = std::max(1, frame.getWidth() / 2), bh = std::max(1, frame.getHeight() / 2);
+    if (bloomSrc.getWidth() != bw || bloomSrc.getHeight() != bh) {
+        bloomSrc = juce::Image(juce::Image::ARGB, bw, bh, true);
+        bloomTmp = juce::Image(juce::Image::ARGB, bw, bh, true);
+    }
+    const struct Pass { int radius; float gain; } passes[] = {{2, 0.28f}, {1, 0.62f}};
+    for (const auto &pass : passes) {
+        bloomSrc.clear(bloomSrc.getBounds(), juce::Colours::black);
+        {
+            juce::Graphics emitters(bloomSrc);
+            emitters.addTransform(juce::AffineTransform::scale((float)bw / (float)Am08Panel::W, (float)bh / (float)Am08Panel::H));
+            for (int i = 0; i < panel.getNumChildComponents(); ++i) {
+                auto *c = panel.getChildComponent(i);
+                if (c == nullptr || !c->isVisible())
+                    continue;
+                auto *lamp = dynamic_cast<EmissivePainter *>(c);
+                if (lamp == nullptr)
+                    continue;
+                juce::Graphics::ScopedSaveState saved(emitters);
+                emitters.addTransform(juce::AffineTransform::translation((float)c->getX(), (float)c->getY()));
+                lamp->paintEmissive(emitters);
+            }
+        }
+        blurAxis(bloomSrc, bloomTmp, pass.radius, true);
+        blurAxis(bloomTmp, bloomSrc, pass.radius, false);
+        blurAxis(bloomSrc, bloomTmp, pass.radius, true);
+        blurAxis(bloomTmp, bloomSrc, pass.radius, false);
+        compositeBloom(frame, bloomSrc, pass.gain);
+    }
+}
 } // namespace
 
 template <class T, class... A> T *Panel::add(A &&...a)
@@ -1597,7 +1736,14 @@ void Panel::paint(juce::Graphics &g)
         bg.addTransform(juce::AffineTransform::scale(sc));
         paintBackground(bg);
     }
-    g.drawImage(background, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
+    if (litFrame_.getWidth() != background.getWidth() || litFrame_.getHeight() != background.getHeight())
+        litFrame_ = juce::Image(juce::Image::ARGB, background.getWidth(), background.getHeight(), false);
+    {
+        juce::Graphics frame(litFrame_);
+        frame.drawImageAt(background, 0, 0);
+    }
+    addEmissiveBloom(litFrame_, bloomSrc_, bloomTmp_, *this);
+    g.drawImage(litFrame_, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
 }
 
 void Panel::timerCallback()
@@ -1626,7 +1772,7 @@ void Panel::timerCallback()
     if (l0 != shownLines[0] || l1 != shownLines[1]) {
         shownLines[0] = l0;
         shownLines[1] = l1;
-        lcd->repaint();
+        repaint();
     }
 }
 

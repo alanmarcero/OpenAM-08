@@ -82,7 +82,7 @@ private:
     std::vector<std::unique_ptr<juce::Component>> parts;
     std::vector<Live *> live;
     std::vector<std::function<void(juce::Graphics &)>> arts;
-    juce::Image background;
+    juce::Image background, litFrame_, bloomSrc_, bloomTmp_;
     float backgroundScale = 0.0f;
     juce::Component *lcd = nullptr;
     bool keyboardDeckVisible_ = true;
