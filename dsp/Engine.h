@@ -26,8 +26,8 @@ public:
 
     void noteOn(int note, int velocity, int channel = 1);
     void noteOff(int note, int channel = 1);
-    void bend(float v);                              // -1..1, from the C1 ribbon or the pitch wheel
-    void modWheel(float v);                          // 0..1, from the C2 ribbon or the mod wheel
+    void bend(float v);                              // -1..1, from the pitch wheel
+    void modWheel(float v);                          // 0..1, from the mod wheel
     void sustain(bool on);
     void channelPressure(float v01);
     void polyAftertouch(int note, float v01);
