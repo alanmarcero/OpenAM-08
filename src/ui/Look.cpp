@@ -460,10 +460,15 @@ static void sliderCap(Graphics &g, bool touched)
     g.fillRoundedRectangle(Rectangle<float>(-5.2f, -8.7f, 4.2f, 1.3f), 0.6f);
 }
 
-void drawSliderCap(Graphics &g, Point<float> window, bool touched)
+void drawSliderCap(Graphics &g, Point<float> window, bool touched, float scale)
 {
     const float sc = pixelScale(g);
-    place(g, part(touched ? 11 : 10, sc, CAP_AREA, [touched](Graphics &pg) { sliderCap(pg, touched); }), window + CAP_AREA.getTopLeft(), sc);
+    const auto area = Rectangle<float>(CAP_AREA.getX() * scale, CAP_AREA.getY(), CAP_AREA.getWidth() * scale, CAP_AREA.getHeight());
+    const int kind = (touched ? 11 : 10) + (scale == 1.0f ? 0 : 2);
+    place(g, part(kind, sc, area, [touched, scale](Graphics &pg) {
+              pg.addTransform(AffineTransform::scale(scale, 1.0f));
+              sliderCap(pg, touched);
+          }), window + area.getTopLeft(), sc);
 }
 
 /* -------------------------------------------------------------------------------- the knob --- */
@@ -539,33 +544,42 @@ static void knobBody(Graphics &g)
     g.strokePath(capShade, PathStrokeType(0.9f, PathStrokeType::curved, PathStrokeType::rounded));
 }
 
-void drawKnob(Graphics &g, Point<float> c)
+void drawKnob(Graphics &g, Point<float> c, float scale)
 {
     const float sc = pixelScale(g);
-    place(g, part(20, sc, KNOB_AREA, knobBody), c + KNOB_AREA.getTopLeft(), sc);
+    const auto area = KNOB_AREA * scale;
+    place(g, part(scale == 1.0f ? 20 : 22, sc, area, [scale](Graphics &pg) {
+              pg.addTransform(AffineTransform::scale(scale));
+              knobBody(pg);
+          }), c + area.getTopLeft(), sc);
 }
 
-void drawKnobPointer(Graphics &g, Point<float> c, float angle, bool held)
+void drawKnobPointer(Graphics &g, Point<float> c, float angle, bool held, float scale)
 {
     Path p;
-    p.startNewSubPath(c.getPointOnCircumference(21.0f, angle));
-    p.lineTo(c.getPointOnCircumference(27.2f, angle));
+    p.startNewSubPath(c.getPointOnCircumference(21.0f * scale, angle));
+    p.lineTo(c.getPointOnCircumference(27.2f * scale, angle));
     if (held) {
         g.setColour(col::legend.withAlpha(0.25f));
-        g.strokePath(p, PathStrokeType(8.0f, PathStrokeType::curved, PathStrokeType::rounded));
+        g.strokePath(p, PathStrokeType(8.0f * scale, PathStrokeType::curved, PathStrokeType::rounded));
     }
     g.setColour(Colours::black.withAlpha(0.5f));
-    g.strokePath(p, PathStrokeType(3.7f, PathStrokeType::curved, PathStrokeType::rounded), AffineTransform::translation(0.4f, 0.8f));
+    g.strokePath(p, PathStrokeType(3.7f * scale, PathStrokeType::curved, PathStrokeType::rounded), AffineTransform::translation(0.4f, 0.8f));
     g.setColour(col::legend);
-    g.strokePath(p, PathStrokeType(3.7f, PathStrokeType::curved, PathStrokeType::rounded));
+    g.strokePath(p, PathStrokeType(3.7f * scale, PathStrokeType::curved, PathStrokeType::rounded));
 }
 
 /* ------------------------------------------------------------------------------ the switch --- */
-Rectangle<float> switchBezel(Point<float> c, int n) { return Rectangle<float>(28.5f, n == 4 ? 64.0f : n == 3 ? 43.5f : 42.0f).withCentre(c); }
+Rectangle<float> switchBezel(Point<float> c, int n, float scale)
+{
+    const float h = n == 4 ? 64.0f : n == 3 ? 43.5f : 42.0f;
+    return Rectangle<float>(28.5f * scale, h * scale).withCentre(c);
+}
 
 float switchStop(Rectangle<float> bezel, int n, int pos)
 {
-    const float pitch = n == 2 ? 21.0f : 11.25f;
+    const float baseH = n == 4 ? 64.0f : n == 3 ? 43.5f : 42.0f;
+    const float pitch = (n == 2 ? 21.0f : 11.25f) * (bezel.getHeight() / baseH);
     return bezel.getCentreY() + ((float)(n - 1) * 0.5f - (float)pos) * pitch;
 }
 
@@ -574,17 +588,17 @@ void drawSwitchBezel(Graphics &g, Rectangle<float> bezel) { drawRecess(g, bezel,
 void drawSwitchLever(Graphics &g, Rectangle<float> bezel, float stop)
 {
     // a black lever; its grip's four ribs, the top one brightest, carry the position
-    const float sc = pixelScale(g);
-    const auto lever = Rectangle<float>(17.0f, 14.0f).withCentre({bezel.getCentreX(), snap(stop, sc)});
+    const float sc = pixelScale(g), mul = bezel.getWidth() / 28.5f;
+    const auto lever = Rectangle<float>(17.0f * mul, 14.0f * mul).withCentre({bezel.getCentreX(), snap(stop, sc)});
     g.setColour(Colours::black.withAlpha(0.8f));
-    g.fillRoundedRectangle(lever.translated(0.6f, 1.5f), 1.6f);
+    g.fillRoundedRectangle(lever.translated(0.6f * mul, 1.5f * mul), 1.6f * mul);
     g.setGradientFill(ColourGradient(Colour(0xff2d2f35), 0.0f, lever.getY(), Colour(0xff0e0e11), 0.0f, lever.getBottom(), false));
-    g.fillRoundedRectangle(lever, 1.6f);
+    g.fillRoundedRectangle(lever, 1.6f * mul);
     static const float RIB[4] = {0.7f, 0.46f, 0.34f, 0.26f};
     const float t = jmax(1.0f, std::round(1.1f * sc)) / sc;
     for (int i = 0; i < 4; i++) {
         g.setColour(Colours::white.withAlpha(RIB[i]));
-        g.fillRect(Rectangle<float>(lever.getX() + 2.5f, snap(lever.getY() + 2.2f + 3.2f * (float)i, sc), 12.0f, t));
+        g.fillRect(Rectangle<float>(lever.getX() + 2.5f * mul, snap(lever.getY() + (2.2f + 3.2f * (float)i) * mul, sc), 12.0f * mul, t));
     }
 }
 

@@ -70,12 +70,12 @@ void drawLogo(juce::Graphics &, float right, float capTop, float cap);
 
 // paintBackground draws the slots and their ladders; the Fader draws its cap. window: the light pipe's centre.
 void drawSlot(juce::Graphics &, juce::Rectangle<float> slot);
-void drawSliderCap(juce::Graphics &, juce::Point<float> window, bool touched);
-// The knob's body and its pointer; angle: radians clockwise from twelve o'clock.
-void drawKnob(juce::Graphics &, juce::Point<float> c);
-void drawKnobPointer(juce::Graphics &, juce::Point<float> c, float angle, bool held);
+void drawSliderCap(juce::Graphics &, juce::Point<float> window, bool touched, float scale = 1.0f);
+// The knob's body and its pointer; angle: radians clockwise from twelve o'clock. scale grows the part about its centre.
+void drawKnob(juce::Graphics &, juce::Point<float> c, float scale = 1.0f);
+void drawKnobPointer(juce::Graphics &, juce::Point<float> c, float angle, bool held, float scale = 1.0f);
 // A slide switch of n positions: the bezel, then the lever at a stop (pos 0 is the bottom).
-juce::Rectangle<float> switchBezel(juce::Point<float> c, int n);
+juce::Rectangle<float> switchBezel(juce::Point<float> c, int n, float scale = 1.0f);
 float switchStop(juce::Rectangle<float> bezel, int n, int pos);
 void drawSwitchBezel(juce::Graphics &, juce::Rectangle<float> bezel);
 void drawSwitchLever(juce::Graphics &, juce::Rectangle<float> bezel, float stop);

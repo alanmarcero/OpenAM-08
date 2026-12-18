@@ -13,8 +13,10 @@ namespace
 {
 constexpr double SHOW_FOR = 1.6;                       // seconds the LCD shows a touched control
 constexpr float EAR = 48.0f, LEFT = 88.0f, RIGHT = 1832.0f, CONTROLS = 428.0f;   // the rack ears; the print's edges; row 3's control field
-// Rows 1 and 2 used to start at CONTROLS, beside the C1 and C2 ribbons. They now span the print.
-float ux(float x) { return LEFT + (x - CONTROLS) * ((RIGHT - LEFT) / (RIGHT - CONTROLS)); }
+// Rows 1 and 2 used to start at CONTROLS, beside the C1 and C2 ribbons. They span the print, and their controls grow with it.
+constexpr float FIELD = (RIGHT - LEFT) / (RIGHT - CONTROLS);
+float ux(float x) { return LEFT + (x - CONTROLS) * FIELD; }
+float grow(int row) { return row < 2 ? FIELD : 1.0f; }
 constexpr float ROW[3] = {98.0f, 268.0f, 438.0f};      // the rows' header bands
 // down from a band's top: the names' capital tops and the centre line (row 3 has no sliders: its knobs sit lower, clear
 // of their names); up from the centre line: a switch title's capital top
@@ -33,9 +35,9 @@ juce::Point<float> markAt(juce::Point<float> c, float a, float r, float w, float
 {
     return c.getPointOnCircumference(r + std::abs(std::sin(a)) * w * 0.5f + std::abs(std::cos(a)) * h * 0.5f, a);
 }
-juce::Rectangle<int> knobBounds(juce::Point<float> c)
+juce::Rectangle<int> knobBounds(juce::Point<float> c, float scale = 1.0f)
 {
-    return juce::Rectangle<float>(2.0f * dim::knobPaint, 2.0f * dim::knobPaint).withCentre(c).getSmallestIntegerContainer();
+    return juce::Rectangle<float>(2.0f * dim::knobPaint * scale, 2.0f * dim::knobPaint * scale).withCentre(c).getSmallestIntegerContainer();
 }
 float legendWidth(const juce::String &s) { return textWidth(font(Face::legend, dim::legend), s); }
 bool isMenuTrigger(const juce::MouseEvent &e) { return e.mods.isPopupMenu() || e.mods.isAltDown(); }
@@ -147,12 +149,13 @@ protected:
 class Fader : public Control
 {
 public:
-    using Control::Control;
+    Fader(Panel &pn, int patchParam, int fixedParam, float scale = 1.0f) : Control(pn, patchParam, fixedParam), capScale(scale) {}
     void paint(juce::Graphics &g) override
     {
         g.setOrigin(-getPosition());
-        drawSliderCap(g, getBounds().toFloat().getCentre().translated(0.0f, TRAVEL * (0.5f - pos())), isMouseButtonDown());
+        drawSliderCap(g, getBounds().toFloat().getCentre().translated(0.0f, TRAVEL * (0.5f - pos())), isMouseButtonDown(), capScale);
     }
+    float capScale;
 
 private:
     void drag(const juce::MouseEvent &e, float dy) override
@@ -167,18 +170,21 @@ private:
 class Knob : public Control
 {
 public:
-    Knob(Panel &pn, int patchParam, int fixedParam, int steps, juce::Point<float> centre, float from, float to)
-        : Control(pn, patchParam, fixedParam), n(steps), c(centre), a0(from), a1(to)
+    Knob(Panel &pn, int patchParam, int fixedParam, int steps, juce::Point<float> centre, float from, float to, float scale = 1.0f)
+        : Control(pn, patchParam, fixedParam), n(steps), c(centre), a0(from), a1(to), knobScale(scale)
     {
-        setBounds(knobBounds(c));
+        setBounds(knobBounds(c, knobScale));
     }
     void paint(juce::Graphics &g) override
     {
         g.setOrigin(-getPosition());
-        drawKnob(g, c);
-        drawKnobPointer(g, c, a0 + (a1 - a0) * pos(), isMouseButtonDown());
+        drawKnob(g, c, knobScale);
+        drawKnobPointer(g, c, a0 + (a1 - a0) * pos(), isMouseButtonDown(), knobScale);
     }
-    bool hitTest(int x, int y) override { return getPosition().toFloat().translated((float)x, (float)y).getDistanceFrom(c) < dim::knob * 0.5f; }
+    bool hitTest(int x, int y) override
+    {
+        return getPosition().toFloat().translated((float)x, (float)y).getDistanceFrom(c) < dim::knob * 0.5f * knobScale;
+    }
 
 private:
     void drag(const juce::MouseEvent &e, float dy) override
@@ -189,16 +195,16 @@ private:
     }
     int n;
     juce::Point<float> c;
-    float a0, a1;
+    float a0, a1, knobScale;
 };
 
 // ------------------------------------------------------------------------ a slide switch ---
 class Slide : public Control
 {
 public:
-    Slide(Panel &pn, int patchParam, int fixedParam, juce::Point<float> centre) : Control(pn, patchParam, fixedParam)
+    Slide(Panel &pn, int patchParam, int fixedParam, juce::Point<float> centre, float scale = 1.0f) : Control(pn, patchParam, fixedParam)
     {
-        bezel = switchBezel(centre, count());
+        bezel = switchBezel(centre, count(), scale);
         setBounds(bezel.getSmallestIntegerContainer());
     }
     void paint(juce::Graphics &g) override
@@ -1238,13 +1244,14 @@ void Panel::ladder(int row, float x0, float x1)
 
 void Panel::fader(int patch, float cx, int row, const juce::String &name, bool ownLadder)
 {
+    const float s = grow(row);
     if (row < 2)
         cx = ux(cx);
-    const auto slot = juce::Rectangle<float>(dim::slotW, dim::slotH).withCentre({cx, ROW[row] + MID[row]});
+    const auto slot = juce::Rectangle<float>(dim::slotW * s, dim::slotH).withCentre({cx, ROW[row] + MID[row]});
     if (ownLadder)
-        ladder(row, slot.getX() - dim::stub, slot.getRight() + dim::stub);
+        ladder(row, slot.getX() - dim::stub * s, slot.getRight() + dim::stub * s);
     art([slot](juce::Graphics &g) { drawSlot(g, slot); });
-    add<Fader>(*this, patch, -1)->setBounds(slot.getSmallestIntegerContainer());
+    add<Fader>(*this, patch, -1, s)->setBounds(slot.getSmallestIntegerContainer());
     text(name, cx, ROW[row] + NAME);
 }
 
@@ -1252,6 +1259,7 @@ juce::Point<float> Panel::knob(int patch, int fixed, float cx, int row, const ju
                                const int *icons, float span)
 {
     // 30 degrees a step: a six-step scale from -60 to +90, as the JP-08's, the others even about the top
+    const float s = grow(row);
     if (row < 2)
         cx = ux(cx);
     const juce::Point<float> c(cx, ROW[row] + MID[row]);
@@ -1259,7 +1267,7 @@ juce::Point<float> Panel::knob(int patch, int fixed, float cx, int row, const ju
     const float step = n < 2 ? 0.0f : span > 0.0f ? span / (float)(n - 1) : 30.0f;
     const float first = n == 0 ? -150.0f : n == 6 && span == 0.0f ? -60.0f : -step * (float)(n - 1) * 0.5f;
     const float last = n == 0 ? 150.0f : first + step * (float)(n - 1);
-    add<Knob>(*this, patch, fixed, n, c, juce::degreesToRadians(first), juce::degreesToRadians(last));
+    add<Knob>(*this, patch, fixed, n, c, juce::degreesToRadians(first), juce::degreesToRadians(last), s);
     text(title, cx, ROW[row] + NAME);
     std::vector<float> at;
     for (int i = 0; i < n; i++) {
@@ -1267,38 +1275,39 @@ juce::Point<float> Panel::knob(int patch, int fixed, float cx, int row, const ju
         const int icon = icons != nullptr ? icons[i] : -1;
         at.push_back(first + step * (float)i);
         if (icon == IC_NOISE) {                  // the JP-08's noise: a line down from its dot to a burst of bars
-            const auto d = c.getPointOnCircumference(dim::dotRing, a);
-            art([d](juce::Graphics &g) {
-                drawRule(g, {d, d.translated(0.0f, 13.5f)}, dim::thin);
-                drawWaveIcon(g, juce::Rectangle<float>(12.5f, 16.0f).withCentre(d.translated(0.0f, 26.0f)), IC_NOISE);
+            const auto d = c.getPointOnCircumference(dim::dotRing * s, a);
+            art([d, s](juce::Graphics &g) {
+                drawRule(g, {d, d.translated(0.0f, 13.5f * s)}, dim::thin);
+                drawWaveIcon(g, juce::Rectangle<float>(12.5f * s, 16.0f * s).withCentre(d.translated(0.0f, 26.0f * s)), IC_NOISE);
             });
             continue;
         }
         if (icon >= 0) {
-            const auto box = juce::Rectangle<float>(14.0f, 9.0f).withCentre(markAt(c, a, dim::markRing, 14.0f, 9.0f));
+            const auto box = juce::Rectangle<float>(14.0f * s, 9.0f * s).withCentre(markAt(c, a, dim::markRing * s, 14.0f * s, 9.0f * s));
             art([box, icon](juce::Graphics &g) { drawWaveIcon(g, box, icon); });
             continue;
         }
-        const auto m = markAt(c, a, dim::markRing, legendWidth(marks[i]), dim::legend);
+        const auto m = markAt(c, a, dim::markRing * s, legendWidth(marks[i]), dim::legend);
         text(marks[i], m.x, m.y - dim::legend * 0.5f);
     }
-    dots(c, at);
+    dots(c, at, dim::dotRing * s);
     return c;
 }
 
-void Panel::dots(juce::Point<float> c, const std::vector<float> &degrees)
+void Panel::dots(juce::Point<float> c, const std::vector<float> &degrees, float ring)
 {
-    art([c, degrees](juce::Graphics &g) {
+    art([c, degrees, ring](juce::Graphics &g) {
         for (float d : degrees)
-            drawDot(g, c.getPointOnCircumference(dim::dotRing, juce::degreesToRadians(d)));
+            drawDot(g, c.getPointOnCircumference(ring, juce::degreesToRadians(d)));
     });
 }
 
 juce::Rectangle<float> Panel::slide(int patch, int fixed, float cx, int row)
 {
+    const float s = grow(row);
     if (row < 2)
         cx = ux(cx);
-    const auto bezel = add<Slide>(*this, patch, fixed, juce::Point<float>(cx, ROW[row] + MID[row]))->bezel;
+    const auto bezel = add<Slide>(*this, patch, fixed, juce::Point<float>(cx, ROW[row] + MID[row]), s)->bezel;
     art([bezel](juce::Graphics &g) { drawSwitchBezel(g, bezel); });
     return bezel;
 }
@@ -1405,7 +1414,7 @@ void Panel::build()
         const auto src = slide(PWM_SRC, -1, 1004, 0);
         twoWay(src, "", "LFO", "ENV-1");
         text("M", src.getRight() + 4.0f, r1 - dim::legend * 0.5f, juce::Justification::left);
-        const float pwmRight = ux(939.0f) + dim::slotW * 0.5f + dim::stub;
+        const float pwmRight = ux(939.0f) + (dim::slotW * 0.5f + dim::stub) * FIELD;
         art([src, r1, pwmRight](juce::Graphics &g) { drawRule(g, {{pwmRight, r1}, {src.getX() - 4.8f, r1}}); });
     }
 
@@ -1425,45 +1434,45 @@ void Panel::build()
             while (v < 255 && osc2Semitones(v) < 12 * f - 36)
                 v++;
             const float a = juce::degreesToRadians(-150.0f + 300.0f * (float)v / 255.0f);
-            const auto m = markAt(c, a, dim::dotRing, legendWidth(FEET[f]), dim::legend);
+            const auto m = markAt(c, a, dim::dotRing * FIELD, legendWidth(FEET[f]), dim::legend);
             text(FEET[f], m.x, m.y - dim::legend * 0.5f);
         }
         art([c](juce::Graphics &g) {
             juce::Path arc;
-            arc.addCentredArc(c.x, c.y, 32.7f, 32.7f, 0.0f, juce::degreesToRadians(-150.0f), juce::degreesToRadians(150.0f), true);
+            arc.addCentredArc(c.x, c.y, 32.7f * FIELD, 32.7f * FIELD, 0.0f, juce::degreesToRadians(-150.0f), juce::degreesToRadians(150.0f), true);
             drawLines(g, arc, dim::thin);
         });
     }
     {
         // TUNE: a dot at the middle, minus and plus at the ends
         const auto c = knob(OSC2_TUNE, -1, 1581, 0, "TUNE");
-        dots(c, {0.0f});
+        dots(c, {0.0f}, dim::dotRing * FIELD);
         for (int s : {-1, 1}) {
-            const auto m = c.getPointOnCircumference(dim::dotRing, juce::degreesToRadians(146.0f * (float)s));
+            const auto m = c.getPointOnCircumference(dim::dotRing * FIELD, juce::degreesToRadians(146.0f * (float)s));
             text(s < 0 ? juce::String(juce::CharPointer_UTF8("\xe2\x88\x92")) : "+", m.x, m.y - dim::legend * 0.5f);
         }
     }
     {
         // VCO-2 WAVE: its last three steps play at LOW FREQ, marked by an arc inside the dots
         const auto c = knob(OSC2_WAVE, -1, 1686, 0, "", {"", "", "", "", "", ""}, VCO2_ICONS);
-        text("LOW", c.x + 44.0f, c.y + 23.0f);
-        text("FREQ", c.x + 44.0f, c.y + 23.0f + PITCH);
+        text("LOW", c.x + 44.0f * FIELD, c.y + 23.0f * FIELD);
+        text("FREQ", c.x + 44.0f * FIELD, c.y + 23.0f * FIELD + PITCH);
         art([c](juce::Graphics &g) {
             juce::Path arc;
-            arc.addCentredArc(c.x, c.y, 32.5f, 32.5f, 0.0f, juce::degreesToRadians(24.0f), juce::degreesToRadians(132.0f), true);
+            arc.addCentredArc(c.x, c.y, 32.5f * FIELD, 32.5f * FIELD, 0.0f, juce::degreesToRadians(24.0f), juce::degreesToRadians(132.0f), true);
             drawLines(g, arc, dim::thin);
         });
     }
     const float mixHead = ux(1745.0f);
     art([mixHead](juce::Graphics &g) { drawMiniHeader(g, {mixHead, ROW[0], RIGHT - mixHead, dim::band}, "VCO-1", "VCO-2"); });
-    dots(knob(MIX, -1, 1791, 0, "SOURCE MIX"), POT);
+    dots(knob(MIX, -1, 1791, 0, "SOURCE MIX"), POT, dim::dotRing * FIELD);
 
     // ------------------------------------------------------------------- row 2 ---
     header(CONTROLS, 493, 1, "HPF");
     fader(HPF, 460, 1, "CUTOFF");
 
     header(500, 981, 1, "VCF");
-    ladder(1, ux(533.0f) - dim::slotW * 0.5f - dim::stub, ux(606.0f) + dim::slotW * 0.5f + dim::stub);
+    ladder(1, ux(533.0f) - (dim::slotW * 0.5f + dim::stub) * FIELD, ux(606.0f) + (dim::slotW * 0.5f + dim::stub) * FIELD);
     fader(CUTOFF, 533, 1, "CUTOFF", false);
     fader(RESO, 606, 1, "RES", false);
     twoWay(slide(SLOPE, -1, 671, 1), "SLOPE", juce::CharPointer_UTF8("\xe2\x88\x92" "12dB"), juce::CharPointer_UTF8("\xe2\x88\x92" "24dB"));
@@ -1477,7 +1486,7 @@ void Panel::build()
     fourWay(slide(AMP_LFO_MOD, -1, 1077, 1), "LFO MOD", {"3", "2", "1", "0"});
 
     header(1124, 1447, 1, "ENV-1");
-    ladder(1, ux(1142.0f) - dim::slotW * 0.5f - dim::stub, ux(1361.0f) + dim::slotW * 0.5f + dim::stub);
+    ladder(1, ux(1142.0f) - (dim::slotW * 0.5f + dim::stub) * FIELD, ux(1361.0f) + (dim::slotW * 0.5f + dim::stub) * FIELD);
     fader(ENV1_A, 1142, 1, "A", false);
     fader(ENV1_D, 1215, 1, "D", false);
     fader(ENV1_S, 1288, 1, "S", false);
@@ -1493,7 +1502,7 @@ void Panel::build()
     }
 
     header(1454, RIGHT, 1, "ENV-2");
-    ladder(1, ux(1491.0f) - dim::slotW * 0.5f - dim::stub, ux(1710.0f) + dim::slotW * 0.5f + dim::stub);
+    ladder(1, ux(1491.0f) - (dim::slotW * 0.5f + dim::stub) * FIELD, ux(1710.0f) + (dim::slotW * 0.5f + dim::stub) * FIELD);
     fader(ENV2_A, 1491, 1, "A", false);
     fader(ENV2_D, 1564, 1, "D", false);
     fader(ENV2_S, 1637, 1, "S", false);
