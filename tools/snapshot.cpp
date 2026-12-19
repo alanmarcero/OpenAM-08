@@ -95,6 +95,40 @@ int main(int argc, char **argv)
               juce::String::formatted("a note-off or pedal-up sent during a host bypass still ends the notes "
                                       "(voices %d and %d, peaks %.4f and %.4f)",
                                       offVoices, pedalVoices, offPeak, pedalPeak).toRawUTF8());
+
+        // A MIDI setting changed while a key is held must not misread its note-off or pedal-up.
+        auto voicesAfterChange = [&](int ch, int key, bool pedal, auto change) {
+            auto ext = proc.extendedSettings();
+            const auto before = ext;
+            if (pedal)
+                send(juce::MidiMessage::controllerEvent(1, 64, 127), false);
+            send(juce::MidiMessage::noteOn(ch, key, (juce::uint8)100), false);
+            if (pedal)
+                send(juce::MidiMessage::noteOff(ch, key), false);
+            change(ext.rt);
+            proc.applyExtendedSettings(ext);
+            send(pedal ? juce::MidiMessage::controllerEvent(1, 64, 0) : juce::MidiMessage::noteOff(ch, key), false);
+            const float peak = lastPeak();
+            const int voices = proc.voicesNow.load();
+            proc.applyExtendedSettings(before);
+            proc.command(Am08Processor::C_PANIC);
+            block({});
+            return peak < 1e-4f ? voices : voices + 100;
+        };
+        const int channel = voicesAfterChange(1, 60, false, [](auto &rt) { rt.midiChannelFilter = 2; });
+        const int scale = voicesAfterChange(1, 61, false, [](auto &rt) { rt.scaleLockType = 1; });
+        const auto ext = proc.extendedSettings();
+        auto mpeOn = ext;
+        mpeOn.rt.mpeEnabled = true;
+        mpeOn.rt.midiChannelFilter = 1;
+        proc.applyExtendedSettings(mpeOn);
+        const int mpe = voicesAfterChange(3, 60, false, [](auto &rt) { rt.mpeEnabled = false; });
+        proc.applyExtendedSettings(ext);
+        const int pedal = voicesAfterChange(1, 60, true, [](auto &rt) { rt.sustainInverted = true; });
+        check(channel + scale + mpe + pedal == 0,
+              juce::String::formatted("MIDI CHANNEL, SCALE LOCK, MPE and SUSTAIN POLARITY changes release held notes "
+                                      "(voices left %d, %d, %d, %d; +100 means it sounds)",
+                                      channel, scale, mpe, pedal).toRawUTF8());
         proc.setValue(sus, was);
         proc.command(Am08Processor::C_PANIC);
         block({});

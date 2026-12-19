@@ -1232,7 +1232,15 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
     }
 
     // Wait-free RT settings & tuning
-    audioRt_ = rtSettingsBuf_.read();
+    const auto &rt = rtSettingsBuf_.read();
+    // A change here would misread the held notes' note-offs and the pedal-up, so it releases them all.
+    if (rt.midiChannelFilter != audioRt_.midiChannelFilter || rt.mpeEnabled != audioRt_.mpeEnabled
+        || rt.scaleLockType != audioRt_.scaleLockType || rt.scaleLockRoot != audioRt_.scaleLockRoot
+        || rt.sustainInverted != audioRt_.sustainInverted) {
+        engine.allOff();
+        engine.sustain(false);
+    }
+    audioRt_ = rt;
     const auto &tun = tuningBuf_.read();
     engine.setMpeConfig(audioRt_.mpeEnabled, static_cast<float>(audioRt_.mpePitchBendRange));
     engine.setMasterTuneCents(tun.masterCents);
