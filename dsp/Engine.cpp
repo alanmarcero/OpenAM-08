@@ -174,6 +174,20 @@ float uniGain(int count)
         return 1.0f;
     return 1.0f / std::sqrt((float)count);
 }
+
+// Mean exponential FM ratio E[exp(xu * o2)] for audio-rate VCO-2 waveforms (1.0 in LOW FREQ mode).
+float calcXmodComp(bool low, int w2, float xu, float pw, float dc)
+{
+    if (low || xu < 1e-4f)
+        return 1.0f;
+    if (w2 == W2_SINE) {
+        const float xu2 = 0.25f * xu * xu;
+        return 1.0f + xu2 * (1.0f + xu2 * (0.25f + xu2 * (1.0f / 36.0f + xu2 * (1.0f / 576.0f))));
+    }
+    if (w2 == W2_SAW)
+        return std::sinh(xu) / xu;
+    return pw * std::exp(xu * (1.0f - dc)) + (1.0f - pw) * std::exp(xu * (-1.0f - dc));
+}
 } // namespace
 
 /* ------------------------------------------------------------------- setup --- */
@@ -1159,7 +1173,8 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
                        (det + (v.drift + v.own) * vintageDriftScale + microCents) * 0.01f +
                        modS * 0.5f * sinTurn(ps.lfoPh);
     const float lfoSemis = poly(LFO_PITCH_POLY, Q[OSC_LFO_MOD]) * 12.0f * lfo;
-    const float envSemis = poly(ENV_PITCH_POLY, Q[OSC_ENV_MOD]) * 12.0f * (Q[ENV1_POL] == POL_NORMAL ? 1.0f : -1.0f);
+    const float pol1 = Q[ENV1_POL] == POL_NORMAL ? 1.0f : -1.0f;
+    const float envSemis = poly(ENV_PITCH_POLY, Q[OSC_ENV_MOD]) * 12.0f * pol1;
     const float tuneHz = (float)P[perfParam(MASTER_TUNE)];
     const float tune2 = (float)(Q[OSC2_TUNE] - 128) * (0.6f / 127.5f);
     const float hz1 = tuneHz * fexp2((base + 12.0f * (float)(Q[OSC1_RANGE] - 3) + (to1 ? lfoSemis : 0.0f) - 69.0f) / 12.0f);
@@ -1183,7 +1198,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
                         1.2f * (float)Q[KEY_FOLLOW] * (1.0f / 255.0f) * (key - 60.0f) / 12.0f +
                         poly(LFO_FILTER_POLY, Q[FLT_LFO_MOD]) * lfo + atExpr * 1.6f + slideExpr * 2.2f;
     const bool fromEnv1 = Q[ENV_MOD_SRC] == ES_ENV1;
-    const float envOct = knotsLut<T_ENV_OCT, false>(Q[ENV_MOD]) * (fromEnv1 && Q[ENV1_POL] == POL_INVERT ? -1.0f : 1.0f);
+    const float envOct = knotsLut<T_ENV_OCT, false>(Q[ENV_MOD]) * (fromEnv1 ? pol1 : 1.0f);
 
     // Per-chunk targets, ramped across the chunk to avoid zipper noise.
     float tgt[NSM];
@@ -1193,9 +1208,11 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     tgt[SM_G2] = poly(MIX_POLY, Q[MIX]);
     tgt[SM_U] = uBase;
     tgt[SM_K] = RES_MAX * std::pow(res, 1.25f);
-    tgt[SM_HPF] = 1.0f - std::exp(-2.0f * PI * knotsLut<T_HPF_HZ, true>(Q[HPF]) / fos);
+    const float hpG = std::tan(minf(PI * knotsLut<T_HPF_HZ, true>(Q[HPF]) / fos, 1.414f));
+    tgt[SM_HPF] = hpG / (1.0f + hpG);
     const int src = Q[PWM_SRC];
-    tgt[SM_PWM] = 1.2f * (float)Q[PWM] * (1.0f / 255.0f) * (src == PS_LFO ? 0.5f + 0.5f * lfo : 1.0f);
+    const float pwmScale = src == PS_ENV1 ? 1.2f : 1.0f;
+    tgt[SM_PWM] = pwmScale * (float)Q[PWM] * (1.0f / 255.0f) * (src == PS_LFO ? 0.5f + 0.5f * lfo : 1.0f);
     const float trem = AMP_LFO_DEPTH[Q[AMP_LFO_MOD]];
     tgt[SM_LEVEL] = (float)Q[AMP_LEVEL] * (1.0f / 255.0f) * (1.0f - trem * 0.5f * (1.0f - ps.lfoOut)) * v.vel *
                     uniGain(v.uniCount);
@@ -1222,16 +1239,15 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const int w1 = Q[OSC1_WAVE], w2 = Q[OSC2_WAVE] % 3;
     const bool noise1 = w1 == W1_NOISE, sync = Q[OSC2_SYNC] != 0;
     const float xmod = 3.035f * (float)Q[OSC1_XMOD] * (1.0f / 255.0f);
-    // Exponential FM with a zero-mean sine shifts the mean frequency by I0(xmod * ln 2); divide it out to stay in tune.
     const float xu = xmod * 0.69314718f;
-    const float xu2 = 0.25f * xu * xu;
-    const float xmodComp = 1.0f + xu2 * (1.0f + xu2 * (0.25f + xu2 * (1.0f / 36.0f + xu2 * (1.0f / 576.0f))));
     const bool pulse1 = w1 == W1_PULSE, pulse2 = w2 == W2_PULSE;
     static const Shape SHAPE1[NOSC1WAVE] = {SH_SINE, SH_TRI, SH_SAW, SH_PULSE, SH_PULSE, SH_SAW};
     static const Shape SHAPE2[3] = {SH_SINE, SH_SAW, SH_PULSE};
     Wave wv1, wv2;
     wv1.set(SHAPE1[w1], 0.485f);
     wv2.set(SHAPE2[w2], 0.485f);
+    float xmodComp = calcXmodComp(low, w2, xu, wv2.pw, wv2.dc);
+    float prevPw2 = wv2.pw;
     const bool m12 = Q[SLOPE] == SL_12;
     const float comp = 1.0f + res;               // makes up part of the resonance's level loss, as the JP-08 does
     const float *cut = cutoffTable();
@@ -1308,11 +1324,16 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
             inc1 *= to1 ? bent : 1.0f;
             inc2 *= to2 && !low ? bent : 1.0f;
         }
-        const float pw = 0.5f * (0.97f - 0.9f * cur[SM_PWM] * (src == PS_ENV1 ? e1 : 1.0f));
+        const float pw = 0.5f * (0.97f - 0.9f * cur[SM_PWM] * (src == PS_ENV1 ? pol1 * e1 : 1.0f));
         if (pulse1)
             wv1.set(SH_PULSE, pw);
-        if (pulse2)
+        if (pulse2) {
             wv2.set(SH_PULSE, pw);
+            if (!low && xmod > 0.0f && wv2.pw != prevPw2) {
+                prevPw2 = wv2.pw;
+                xmodComp = calcXmodComp(false, w2, xu, wv2.pw, wv2.dc);
+            }
+        }
         // Above 11 octave units the JP-08's cutoff almost stops.
         // G is a tan() prewarp series, accurate for w below about 1.2.
         float uc = cur[SM_U] + envOct * (fromEnv1 ? e1 : e2);
@@ -1340,9 +1361,11 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
             if (noise1)
                 o1 = rndF(v.seed) * nzScale;
             const float mix = cur[SM_G1] * o1 + cur[SM_G2] * o2;
-            v.hpLow += hp * (mix - v.hpLow);
+            const float hpV = (mix - v.hpLow) * hp;
+            const float hpLp = v.hpLow + hpV;
+            v.hpLow = hpLp + hpV;
             // Zero-delay-feedback (TPT) 4-pole ladder with cubic input saturation (Newton-Raphson solved).
-            const float xin = (mix - v.hpLow) * DRIVE + 2e-5f * rndF(v.seed);
+            const float xin = (mix - hpLp) * DRIVE + 2e-5f * rndF(v.seed);
             float u = 0.0f;
             if (k < 1e-5f) {
                 const float zc = clampf(xin, -1.5f, 1.5f);
