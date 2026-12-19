@@ -75,7 +75,7 @@ public:
 private:
     enum { ES_IDLE, ES_ATT, ES_DEC, ES_REL };
     // Per-chunk values that a voice ramps across the chunk.
-    enum { SM_INC1, SM_INC2, SM_G1, SM_G2, SM_U, SM_K, SM_COMP, SM_HPF, SM_PWM, SM_LEVEL, SM_PANL, SM_PANR, NSM };
+    enum { SM_INC1, SM_INC2, SM_G1, SM_G2, SM_U, SM_K, SM_COMP, SM_SLOPE, SM_HPF, SM_PWM, SM_LEVEL, SM_PANL, SM_PANR, NSM };
     struct Voice {
         int part = UPPER, key = -1, note = -1;       // key: a MIDI key, K_LINE or K_STACK; -1 when free
         bool gate = false, used = false;
@@ -116,7 +116,7 @@ private:
         float noisePh = 0.0f, noise = 0.0f;                                  // the NOISE wave's clock and value
         // The smoothed knobs (see chunk()). resS -1 makes the next chunk snap them.
         float cutS = 0.0f, resS = -1.0f, envS = 0.0f, hpfS = 0.0f, ampS = 0.0f, mix1S = 0.0f, mix2S = 0.0f;
-        float fltLfoS = 0.0f, tremS = 0.0f;
+        float fltLfoS = 0.0f, tremS = 0.0f, slopeS = 0.0f;
         Held held[NKEYS];                            // in press order; SOLO and UNISON play the last
         int nHeld = 0;
         int rotate = 0;                              // POLY1's next voice
