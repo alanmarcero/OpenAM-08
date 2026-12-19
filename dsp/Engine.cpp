@@ -1461,14 +1461,18 @@ void Engine::chunk()
     const int dl0 = P[partParam(UPPER, DELAY_LEVEL)], dl1 = P[partParam(LOWER, DELAY_LEVEL)];
     const int lead = dl1 > dl0 ? LOWER : UPPER;
     const float s0 = (float)(dl0 * dl0) / 225.0f, s1 = (float)(dl1 * dl1) / 225.0f;
+    // DELAY LEVEL glides for 10 ms, so a change does not click.
+    const float ks = sendLv[UPPER] < 0.0f ? 1.0f : 1.0f - std::exp(-1.0f / (0.01f * sr));
     for (int i = 0; i < CH; i++) {
+        sendLv[UPPER] += (s0 - sendLv[UPPER]) * ks;
+        sendLv[LOWER] += (s1 - sendLv[LOWER]) * ks;
         dryL[i] = partOutL[UPPER][i] + partOutL[LOWER][i];
         dryR[i] = partOutR[UPPER][i] + partOutR[LOWER][i];
-        send[i] = 0.5f * (partOutL[UPPER][i] + partOutR[UPPER][i]) * s0 +
-                  0.5f * (partOutL[LOWER][i] + partOutR[LOWER][i]) * s1;
+        send[i] = 0.5f * (partOutL[UPPER][i] + partOutR[UPPER][i]) * sendLv[UPPER] +
+                  0.5f * (partOutL[LOWER][i] + partOutR[LOWER][i]) * sendLv[LOWER];
     }
     chorus.process(dryL, dryR, outL, outR, CH, P[perfParam(CHORUS)], (float)P[perfParam(CE1_INTENSITY)] / 127.0f);
-    const bool hasSend = dl0 + dl1 > 0;
+    const bool hasSend = dl0 + dl1 > 0 || sendLv[UPPER] + sendLv[LOWER] > 1e-6f;
     if (hasSend || delay.hasTail())
         delay.process(send, outL, outR, CH, 15, P[partParam(lead, DELAY_TIME)], P[partParam(lead, DELAY_FEEDBACK)], hasSend);
     // An 8 Hz DC blocker, then a soft clip on the output.

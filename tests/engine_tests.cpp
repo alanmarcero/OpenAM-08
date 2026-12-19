@@ -940,6 +940,32 @@ int main(int argc, char **argv)
               maxStep, total);
     }
 
+    // AM08-008: a DELAY LEVEL or FEEDBACK change does not click in the echoes.
+    {
+        auto stepRatio = [SR](int param, int from, int to) {
+            Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_SINE}, {MIX, 0}, {ENV2_A, 0}, {ENV2_S, 255},
+                                              {DELAY_LEVEL, 15}, {DELAY_TIME, 5}, {DELAY_FEEDBACK, 8}, {param, from}}));
+            e.setParam(perfParam(CHORUS), CH_OFF);
+            e.noteOn(57, 127);
+            const int n = 64000;                  // whole chunks, so the change lands on a chunk boundary
+            std::vector<float> L((size_t)n), R((size_t)n);
+            e.render(L.data(), R.data(), n);
+            // A click shows in the second difference. A 220 Hz sine has almost none.
+            float before = 0.0f, after = 0.0f;
+            for (int i = n - 8000; i < n; i++)
+                before = std::max(before, std::fabs(L[(size_t)i] - 2.0f * L[(size_t)i - 1] + L[(size_t)i - 2]));
+            e.setParam(partParam(UPPER, param), to);
+            e.render(L.data(), R.data(), (int)SR);
+            for (int i = 2; i < (int)SR; i++)
+                after = std::max(after, std::fabs(L[(size_t)i] - 2.0f * L[(size_t)i - 1] + L[(size_t)i - 2]));
+            return after / before;
+        };
+        const float level = stepRatio(DELAY_LEVEL, 15, 0), feedback = stepRatio(DELAY_FEEDBACK, 15, 0);
+        CHECK(level < 1.5f && feedback < 1.5f,
+              "delay change steps the output %.1fx (LEVEL 15 to 0) and %.1fx (FEEDBACK 15 to 0) (was 467.5x and 64.5x)",
+              level, feedback);
+    }
+
     if (fails == 0)
         std::printf("all engine tests passed\n");
     return fails == 0 ? 0 : 1;

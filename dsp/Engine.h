@@ -155,6 +155,7 @@ private:
     bool seqTied = false;
     Chorus chorus;
     Delay delay;
+    float sendLv[NPART] = {-1.0f, -1.0f};            // each part's smoothed DELAY LEVEL, -1 before the first chunk
     float dcL = 0, dcR = 0, dcxL = 0, dcxR = 0, dcK = 0.999f;
     float chPressureV = 0.0f;
     bool mpeOn = false;
