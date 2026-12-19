@@ -1143,6 +1143,27 @@ int main(int argc, char **argv)
               same ? "the same" : "not the same", maxStep);
     }
 
+    // AM08-014: a QUALITY switch does not glitch a held note.
+    {
+        auto held = [SR](bool toHigh) {
+            Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_SAW}, {MIX, 0}, {ENV2_A, 0}, {ENV2_S, 255}}));
+            e.setParam(perfParam(QUALITY), 0);
+            e.noteOn(57, 127);
+            std::vector<float> L(44096), R(44096);
+            e.render(L.data(), R.data(), 44096);
+            if (toHigh)
+                e.setParam(perfParam(QUALITY), 1);
+            e.render(L.data(), R.data(), 4410);
+            L.resize(4410);
+            return L;
+        };
+        const std::vector<float> same = held(false), switched = held(true);
+        float diff = 0.0f;
+        for (size_t i = 0; i < same.size(); i++)
+            diff = std::max(diff, std::fabs(switched[i] - same[i]));
+        CHECK(diff < 1e-6f, "ECO to HIGH on a held note changes it by %.4f", diff);
+    }
+
     if (fails == 0)
         std::printf("all engine tests passed\n");
     return fails == 0 ? 0 : 1;
