@@ -141,11 +141,12 @@ struct Wave {
 
 // tick() corrects each corner it passed: BLEP for steps, BLAMP for the triangle's bends.
 struct Osc {
-    float ph = 0.0f;
+    float ph = 0.0f, lastPw = 0.5f;
     BlRing r;
     void clear()
     {
         ph = 0.0f;
+        lastPw = 0.5f;
         r.clear();
     }
     // ago: the samples since the phase reached b.
@@ -163,6 +164,9 @@ struct Osc {
     {
         float old = ph, p = old + inc;
         wrapped = 0;
+        if (w.shape == SH_PULSE && (old < lastPw) != (old < w.pw))   // PWM moves the edge past the phase
+            r.add(tab, old < w.pw ? 2.0f : -2.0f, 0.999f, 0);
+        lastPw = w.pw;
         if (reset >= 0.0f) {                      /* synced: from where it got to straight back to the start */
             float pr = old + inc * (1.0f - reset);
             if (pr >= 1.0f) {
