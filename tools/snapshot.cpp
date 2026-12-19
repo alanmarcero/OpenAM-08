@@ -58,6 +58,48 @@ int main(int argc, char **argv)
         check(proc.programName(am::UPPER) == proc.getProgramName(prog), "the state brings the patch back");
     }
     {
+        // A host bypass drops MIDI. A note-off or pedal-up sent then must not leave a note sounding.
+        const int sus = am::partParam(am::UPPER, am::ENV2_S), was = proc.value(sus);
+        proc.setValue(sus, 255);                 // so a stuck note sounds
+        auto send = [&](const juce::MidiMessage &m, bool bypassed) {
+            juce::MidiBuffer b;
+            b.addEvent(m, 0);
+            buf.clear();
+            if (bypassed)
+                proc.processBlockBypassed(buf, b);
+            else
+                proc.processBlock(buf, b);
+        };
+        auto lastPeak = [&] {                    // the peak of the last 0.5 s of 3 s
+            float peak = 0.0f;
+            for (int b = 0; b < 282; b++) {
+                const float m = block({});
+                if (b >= 235)
+                    peak = juce::jmax(peak, m);
+            }
+            return peak;
+        };
+        send(juce::MidiMessage::noteOn(1, 60, (juce::uint8)100), false);
+        send(juce::MidiMessage::noteOff(1, 60), true);
+        const float offPeak = lastPeak();
+        const int offVoices = proc.voicesNow.load();
+        send(juce::MidiMessage::controllerEvent(1, 64, 127), false);
+        send(juce::MidiMessage::noteOn(1, 62, (juce::uint8)100), false);
+        send(juce::MidiMessage::noteOff(1, 62), false);
+        send(juce::MidiMessage::controllerEvent(1, 64, 0), true);
+        send(juce::MidiMessage::noteOn(1, 64, (juce::uint8)100), false);
+        send(juce::MidiMessage::noteOff(1, 64), false);
+        const float pedalPeak = lastPeak();
+        const int pedalVoices = proc.voicesNow.load();
+        check(offVoices == 0 && offPeak < 1e-4f && pedalVoices == 0 && pedalPeak < 1e-4f,
+              juce::String::formatted("a note-off or pedal-up sent during a host bypass still ends the notes "
+                                      "(voices %d and %d, peaks %.4f and %.4f)",
+                                      offVoices, pedalVoices, offPeak, pedalPeak).toRawUTF8());
+        proc.setValue(sus, was);
+        proc.command(Am08Processor::C_PANIC);
+        block({});
+    }
+    {
         const int cutoff = am::partParam(am::UPPER, am::CUTOFF);
         const int host = proc.value(cutoff);
         check(proc.midiCc.assignment("u_cutoff") == 74, "a new instance has the JP-08's CC 74 on VCF CUTOFF");

@@ -1186,9 +1186,21 @@ void Am08Processor::sendParams()
     }
 }
 
+// A host bypass drops MIDI, so a note-off or pedal-up sent then is lost. The first bypassed block releases every note and the pedal.
+void Am08Processor::processBlockBypassed(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &)
+{
+    if (!bypassed_) {
+        engine.allOff();
+        engine.sustain(false);
+    }
+    bypassed_ = true;
+    buffer.clear();
+}
+
 void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    bypassed_ = false;
     const auto t0 = std::chrono::steady_clock::now();
     const int n = buffer.getNumSamples();
     const int totalBufCh = buffer.getNumChannels();
