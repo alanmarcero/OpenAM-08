@@ -1070,8 +1070,8 @@ void Engine::seqTick(double x)
         return;
     const Pattern &pt = pats[P[perfParam(SEQ_PATTERN)]];
     const double swing = (double)P[perfParam(SEQ_SHUFFLE)] * (1.0 / 12.0);   // delays or advances the off-beat steps
-    if (seqNextAt < x - 64.0 || seqNextAt > x + 64.0) {
-        seqNextAt = std::floor(x);                // a start or a host jump: restart from here
+    if (seqNextAt < x - 64.0 || seqNextAt > x + 2.0) {
+        seqNextAt = std::floor(x);                // a start, a host jump or a loop back: restart from here
         seqAt = -1;
     }
     if (seqGateOff >= 0.0 && x >= seqGateOff && !seqTied) {

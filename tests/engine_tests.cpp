@@ -1166,6 +1166,34 @@ int main(int argc, char **argv)
         CHECK(diff < 1e-6f, "ECO to HIGH on a held note changes it by %.4f", diff);
     }
 
+    // AM08-015: a host loop shorter than 64 steps does not stop the sequencer on one note.
+    {
+        Engine &e = *fresh(SR, testPatch({{ENV2_S, 255}}));
+        Pattern pt;
+        patternInit(pt);
+        for (int i = 0; i < SEQ_STEPS; i++) {
+            pt.sw[i] = ST_ON;
+            pt.note[i] = (uint8_t)(48 + i);
+            pt.gate[i] = 50;
+        }
+        e.setPattern(0, pt);
+        e.setParam(perfParam(HOST_SYNC), 1);
+        e.setParam(perfParam(SEQ_PLAY), 1);
+        std::vector<float> L(512), R(512);
+        double ppq = 0.0;
+        int run = 0, longest = 0, last = -2;
+        for (int b = 0; b < 800; b++) {                  // about 4 passes of a 1-bar loop at 120 BPM
+            e.host(true, ppq, 120.0);
+            e.render(L.data(), R.data(), 512);
+            ppq = std::fmod(ppq + 512.0 / SR * 2.0, 4.0);
+            run = e.seqStep() == last ? run + 1 : 0;
+            last = e.seqStep();
+            longest = std::max(longest, run);
+        }
+        const float held = (float)longest * 512.0f / SR;
+        CHECK(held < 0.25f, "a 1-bar host loop holds one sequencer step for %.2f s (a step is 0.125 s)", held);
+    }
+
     if (fails == 0)
         std::printf("all engine tests passed\n");
     return fails == 0 ? 0 : 1;
