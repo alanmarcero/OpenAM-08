@@ -1214,7 +1214,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
                         1.2f * (float)Q[KEY_FOLLOW] * (1.0f / 255.0f) * (key - 60.0f) / 12.0f +
                         poly(LFO_FILTER_POLY, Q[FLT_LFO_MOD]) * lfo + atExpr * 1.6f + slideExpr * 2.2f;
     const bool fromEnv1 = Q[ENV_MOD_SRC] == ES_ENV1;
-    const float envOct = knotsLut<T_ENV_OCT, false>(Q[ENV_MOD]) * (fromEnv1 ? pol1 : 1.0f);
+    const float envOct = ps.envS * (fromEnv1 ? pol1 : 1.0f);
 
     // Per-chunk targets, ramped across the chunk to avoid zipper noise.
     float tgt[NSM];
@@ -1225,7 +1225,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     tgt[SM_U] = uBase;
     tgt[SM_K] = RES_MAX * std::pow(res, 1.25f);
     tgt[SM_COMP] = 1.0f + res;                   // makes up part of the resonance's level loss, as the JP-08 does
-    const float hpG = std::tan(minf(PI * knotsLut<T_HPF_HZ, true>(Q[HPF]) / fos, 1.414f));
+    const float hpG = std::tan(minf(PI * ps.hpfS / fos, 1.414f));
     tgt[SM_HPF] = hpG / (1.0f + hpG);
     const int src = Q[PWM_SRC];
     const float pwmScale = src == PS_ENV1 ? 1.2f : 1.0f;
@@ -1456,13 +1456,15 @@ void Engine::chunk()
     clockChunk();
     for (int p = 0; p < NPART; p++) {
         lfoChunk(p);
-        // CUTOFF and RESO glide for 5 ms, so a jump does not click. The first chunk snaps.
+        // CUTOFF, RESO, ENV MOD and HPF glide for 5 ms, so a jump does not click. The first chunk snaps.
         PartState &ps = parts[p];
         const int16_t *Q = P + p * NPATCH;
         const float cut = 10.625f * poly(CUTOFF_POLY, Q[CUTOFF]), res = (float)Q[RESO] * (1.0f / 255.0f);
         const float k = ps.resS < 0.0f ? 1.0f : kc;
         ps.cutS += (cut - ps.cutS) * k;
         ps.resS += (res - ps.resS) * k;
+        ps.envS += (knotsLut<T_ENV_OCT, false>(Q[ENV_MOD]) - ps.envS) * k;
+        ps.hpfS += (knotsLut<T_HPF_HZ, true>(Q[HPF]) - ps.hpfS) * k;
         std::memset(partOutL[p], 0, sizeof partOutL[p]);
         std::memset(partOutR[p], 0, sizeof partOutR[p]);
     }

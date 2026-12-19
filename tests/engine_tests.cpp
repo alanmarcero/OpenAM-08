@@ -1040,6 +1040,9 @@ int main(int argc, char **argv)
         const float reso = jumpRatio(RESO, 0, 200, 160), cutoff = jumpRatio(CUTOFF, 60, 220, 60);
         CHECK(reso < 4.0f && cutoff < 4.0f, "RESO 0 to 200 jump %.1fx, CUTOFF 60 to 220 jump %.1fx (was 51.1x and 58.0x)",
               reso, cutoff);
+        const float envMod = jumpRatio(ENV_MOD, 0, 255, 60), hpf = jumpRatio(HPF, 0, 255, 255);
+        CHECK(envMod < 4.0f && hpf < 4.0f, "ENV MOD 0 to 255 jump %.1fx, HPF 0 to 255 jump %.1fx (was 20.1x and 20.4x)",
+              envMod, hpf);
     }
 
     if (fails == 0)
