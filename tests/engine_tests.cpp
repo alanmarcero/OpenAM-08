@@ -1045,6 +1045,43 @@ int main(int argc, char **argv)
               envMod, hpf);
     }
 
+    // AM08-012: a patch or filter knob change with nothing sounding does not glide into the next note.
+    {
+        const Program a = testPatch({{CUTOFF, 30}, {RESO, 0}, {ENV_MOD, 0}, {HPF, 0}, {ENV2_A, 0}, {ENV2_S, 255}});
+        const Program b = testPatch({{CUTOFF, 220}, {RESO, 220}, {ENV_MOD, 200}, {HPF, 120}, {ENV2_A, 0}, {ENV2_S, 255}});
+        const int lead = 4096, n = 4410;
+        std::vector<float> L((size_t)lead), R((size_t)lead), refL((size_t)n), outL((size_t)n), outR((size_t)n);
+        static Engine ref;
+        ref = Engine();
+        ref.prepare(SR);
+        ref.setPatch(UPPER, b);
+        ref.setPatch(LOWER, b);
+        ref.render(L.data(), R.data(), lead);
+        ref.noteOn(57, 127);
+        ref.render(refL.data(), outR.data(), n);
+        auto maxDiff = [&](bool byKnob) {
+            Engine &e = *fresh(SR, a);
+            e.render(L.data(), R.data(), lead);
+            for (int part = 0; part < NPART; part++) {
+                if (byKnob) {
+                    for (int q : {CUTOFF, RESO, ENV_MOD, HPF})
+                        e.setParam(partParam(part, q), b.p[q]);
+                } else {
+                    e.setPatch(part, b);
+                }
+            }
+            e.noteOn(57, 127);
+            e.render(outL.data(), outR.data(), n);
+            float m = 0.0f;
+            for (int i = 0; i < n; i++)
+                m = std::max(m, std::fabs(outL[(size_t)i] - refL[(size_t)i]));
+            return m;
+        };
+        const float byPatch = maxDiff(false), byKnob = maxDiff(true);
+        CHECK(byPatch < 1e-6f && byKnob < 1e-6f, "a new note differs from a fresh engine's by %.4f after setPatch, %.4f after setParam",
+              byPatch, byKnob);
+    }
+
     if (fails == 0)
         std::printf("all engine tests passed\n");
     return fails == 0 ? 0 : 1;

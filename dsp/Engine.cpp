@@ -264,6 +264,8 @@ void Engine::setPatch(int part, const Program &p)
     const bool assign = p.p[ASSIGN] != P[partParam(part, ASSIGN)];
     for (int i = 0; i < NPATCH; i++)
         P[partParam(part, i)] = (int16_t)clampf((float)p.p[i], (float)PATCH_PARAMS[i].lo, (float)PATCH_PARAMS[i].hi);
+    if (voicesSounding() == 0)
+        parts[part].resS = -1.0f;                    // nothing sounds, so the next chunk snaps the smoothed knobs
     if (assign)
         allOff();
 }
@@ -276,6 +278,9 @@ void Engine::setParam(int p, int v)
     P[p] = (int16_t)clampf((float)v, (float)paramDef(p).lo, (float)paramDef(p).hi);
     if (P[p] == old)
         return;
+    const int knob = p % NPATCH;
+    if (p < NPARTPATCH && (knob == CUTOFF || knob == RESO || knob == ENV_MOD || knob == HPF) && voicesSounding() == 0)
+        parts[p / NPATCH].resS = -1.0f;              // nothing sounds, so the knob snaps instead of gliding
     // These parameters change where keys go: release every key so none sticks.
     const int q = p - NPARTPATCH;
     if (p == partParam(UPPER, ASSIGN) || p == partParam(LOWER, ASSIGN) || q == KEY_MODE || q == SPLIT_POINT ||
@@ -1456,7 +1461,7 @@ void Engine::chunk()
     clockChunk();
     for (int p = 0; p < NPART; p++) {
         lfoChunk(p);
-        // CUTOFF, RESO, ENV MOD and HPF glide for 5 ms, so a jump does not click. The first chunk snaps.
+        // CUTOFF, RESO, ENV MOD and HPF glide for 5 ms, so a jump does not click. resS -1 snaps them.
         PartState &ps = parts[p];
         const int16_t *Q = P + p * NPATCH;
         const float cut = 10.625f * poly(CUTOFF_POLY, Q[CUTOFF]), res = (float)Q[RESO] * (1.0f / 255.0f);
