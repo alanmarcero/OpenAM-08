@@ -1109,6 +1109,31 @@ int main(int argc, char **argv)
         CHECK(split < 1e-6f, "SPLIT: a new UPPER note differs from a fresh engine's by %.4f", split);
     }
 
+    // AM08-013: the master gain glides the same way at any host block size, with no step.
+    {
+        const int change = 511 * 4096, n = change + 4410;   // a block starts here at every size below
+        auto gains = [n, SR](int block) {
+            Glide g;
+            g.prepare(SR, 0.01f);
+            std::vector<float> out((size_t)n);
+            for (int i = 0; i < n; i += block) {
+                const float target = i < change ? 0.25f : 1.0f;
+                for (int j = i; j < std::min(n, i + block); j++)
+                    out[(size_t)j] = g.next(target);
+            }
+            return out;
+        };
+        const std::vector<float> one = gains(1);
+        float maxStep = 0.0f;
+        for (int i = 1; i < n; i++)
+            maxStep = std::max(maxStep, std::fabs(one[(size_t)i] - one[(size_t)i - 1]));
+        bool same = true;
+        for (int block : {7, 64, 511, 4096})
+            same = same && gains(block) == one;
+        CHECK(same && maxStep < 0.002f, "master gain: %s at every block size, largest step %.4f (was 0.75)",
+              same ? "the same" : "not the same", maxStep);
+    }
+
     if (fails == 0)
         std::printf("all engine tests passed\n");
     return fails == 0 ? 0 : 1;

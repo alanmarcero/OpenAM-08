@@ -1016,7 +1016,7 @@ void Am08Processor::prepareToPlay(double sampleRate, int samplesPerBlock)
     for (int i = NPARTPATCH; i < NPARAM; i++)
         sent[i] = -1;
     patternsAppliedGen_ = 0;
-    lastGain = -1.0f;
+    gainGlide_.prepare(sampleRate, 0.01f);
     ccVolScale_ = 1.0f;
     ccExprScale_ = 1.0f;
     syncLatencyIfNeeded();
@@ -1383,39 +1383,25 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
     // Phase 0 fix: read midiCc.valueFor("volume") instead of raw APVTS so mapped Volume CC works!
     const float vol = midiCc.valueFor("volume");
     const float gain = vol * vol * 2.0f * ccVolScale_ * ccExprScale_;
-    if (lastGain < 0.0f)
-        lastGain = gain;
-    const float gStep = (n > 0) ? (gain - lastGain) / static_cast<float>(n) : 0.0f;
-    if (isStereoMain) {
-        for (int i = 0; i < n; ++i) {
-            const float g = lastGain + gStep * static_cast<float>(i);
+    for (int i = 0; i < n; ++i) {
+        const float g = gainGlide_.next(gain);
+        if (isStereoMain) {
             L[i] *= g;
             R[i] *= g;
-        }
-    } else if (useMonoScratch) {
-        for (int i = 0; i < n; ++i) {
-            const float g = lastGain + gStep * static_cast<float>(i);
+        } else if (useMonoScratch) {
             L[i] = 0.5f * (L[i] + R[i]) * g;
+        } else {
+            L[i] *= g;
         }
-    } else {
-        for (int i = 0; i < n; ++i)
-            L[i] *= (lastGain + gStep * static_cast<float>(i));
-    }
-    if (upL && upR) {
-        for (int i = 0; i < n; ++i) {
-            const float g = lastGain + gStep * static_cast<float>(i);
+        if (upL && upR) {
             upL[i] *= g;
             upR[i] *= g;
         }
-    }
-    if (loL && loR) {
-        for (int i = 0; i < n; ++i) {
-            const float g = lastGain + gStep * static_cast<float>(i);
+        if (loL && loR) {
             loL[i] *= g;
             loR[i] *= g;
         }
     }
-    lastGain = gain;
 
     const auto limMode = suite::SafetyLimiter::effectiveMode(audioRt_.limiterMode, audioRt_.zeroLatencyMode);
     const bool auxLookahead = (limMode == suite::SafetyLimiter::Mode::Lookahead);

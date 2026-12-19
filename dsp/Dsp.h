@@ -72,6 +72,21 @@ inline float sinTurn(float ph)
     return 0.225f * (y * std::fabs(y) - y) + y;
 }
 
+/* A one-pole glide with a fixed time: a value read once per host block changes the same way at any block size */
+struct Glide {
+    float k = 1.0f, y = -1.0f;                       /* y -1: the next target snaps */
+    void prepare(double sr, float sec)
+    {
+        k = 1.0f - std::exp(-1.0f / (sec * (float)sr));
+        y = -1.0f;
+    }
+    float next(float target)
+    {
+        y = y < 0.0f ? target : y + (target - y) * k;
+        return y;
+    }
+};
+
 /* ----------------------------------------------------------- the BLEP tables --- */
 constexpr int BL_H = 8, BL_OS = 1024, BL_N = 2 * BL_H * BL_OS + 2;
 constexpr uint32_t ORING = 32u;
