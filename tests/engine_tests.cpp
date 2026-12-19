@@ -890,6 +890,29 @@ int main(int argc, char **argv)
               maxStep, total);
     }
 
+    // AM08-007: a switch to PULSE adds no PWM edge step.
+    {
+        Osc o;
+        o.clear();
+        o.ph = 0.4f;
+        Wave w;
+        float prev = 0.0f, maxStep = 0.0f, total = 0.0f;
+        for (int n = 0; n < 200; n++) {
+            w.set(n < 100 ? SH_SAW : SH_PULSE, n < 100 ? 0.485f : 0.3f);   // the phase is between the two widths
+            int wr = 0;
+            float wd = 0.0f;
+            const float y = o.tick(blepTables(), w, 0.0f, -1.0f, wr, wd);
+            if (n > 20) {                                  // skip the ring's start-up
+                maxStep = std::max(maxStep, std::fabs(y - prev));
+                total += y - prev;
+            }
+            prev = y;
+        }
+        CHECK(std::fabs(maxStep - 0.4f) < 0.01f && std::fabs(total + 0.4f) < 0.01f,
+              "SAW to PULSE: %.3f in one sample, %.3f in all (want 0.4 and -0.4, the step between the waves)",
+              maxStep, total);
+    }
+
     if (fails == 0)
         std::printf("all engine tests passed\n");
     return fails == 0 ? 0 : 1;
