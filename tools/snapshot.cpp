@@ -252,6 +252,83 @@ int main(int argc, char **argv)
             restored.midiCc.setLocked(uCutId, false);
         }
 
+        // AM08-002 regression: Upper/Lower aux buses match Main 64-sample Lookahead PDC and gain ramp.
+        {
+            Am08Processor auxProc;
+            auto layout = auxProc.getBusesLayout();
+            layout.outputBuses.getReference(0) = juce::AudioChannelSet::stereo();
+            if (layout.outputBuses.size() > 1) layout.outputBuses.getReference(1) = juce::AudioChannelSet::stereo();
+            if (layout.outputBuses.size() > 2) layout.outputBuses.getReference(2) = juce::AudioChannelSet::stereo();
+            const bool layoutOk = auxProc.setBusesLayout(layout);
+            auxProc.prepareToPlay(48000.0, 256);
+            auto auxExt = auxProc.extendedSettings();
+            auxExt.rt.limiterMode = static_cast<int>(suite::SafetyLimiter::Mode::Lookahead);
+            auxExt.rt.zeroLatencyMode = false;
+            auxExt.rt.masterVolumeDb = 0.0f;
+            auxExt.rt.limiterCeilingDb = 0.0f;
+            auxExt.rt.postFx = {};
+            auxProc.applyExtendedSettings(auxExt);
+            auxProc.setValue(am::perfParam(am::KEY_MODE), am::KM_DUAL);
+            auxProc.setValue(am::perfParam(am::CHORUS), am::CH_OFF);
+            for (int part : {am::UPPER, am::LOWER}) {
+                auxProc.setValue(am::partParam(part, am::OSC1_WAVE), am::W1_SAW);
+                auxProc.setValue(am::partParam(part, am::MIX), 0);
+                auxProc.setValue(am::partParam(part, am::HPF), 0);
+                auxProc.setValue(am::partParam(part, am::CUTOFF), 255);
+                auxProc.setValue(am::partParam(part, am::RESO), 0);
+                auxProc.setValue(am::partParam(part, am::ENV_MOD), 0);
+                auxProc.setValue(am::partParam(part, am::ENV2_A), 0);
+                auxProc.setValue(am::partParam(part, am::ENV2_S), 255);
+                auxProc.setValue(am::partParam(part, am::AMP_LEVEL), 255);
+                auxProc.setValue(am::partParam(part, am::DELAY_LEVEL), 0);
+            }
+            if (auto *vp = auxProc.apvts.getParameter("volume"))
+                vp->setValueNotifyingHost(0.5f);
+
+            juce::AudioBuffer<float> auxBuf(6, 256);
+            auto firstActive = [&](int ch, float thresh) {
+                for (int i = 0; i < auxBuf.getNumSamples(); ++i)
+                    if (std::abs(auxBuf.getSample(ch, i)) > thresh)
+                        return i;
+                return -1;
+            };
+            auxBuf.clear();
+            juce::MidiBuffer mNote;
+            mNote.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8)100), 0);
+            auxProc.processBlock(auxBuf, mNote);
+            const int mainAny = firstActive(0, 1e-7f);
+            const int upAny = firstActive(2, 1e-7f);
+            const int loAny = firstActive(4, 1e-7f);
+            const int lat = auxProc.getLatencySamples();
+            if (!(layoutOk && lat == suite::SafetyLimiter::kLookaheadSamples && mainAny >= lat && mainAny == upAny && mainAny == loAny))
+                std::printf("    aux debug: layoutOk=%d lat=%d any=(%d,%d,%d)\n",
+                            layoutOk ? 1 : 0, lat, mainAny, upAny, loAny);
+            check(layoutOk && lat == suite::SafetyLimiter::kLookaheadSamples && mainAny >= lat && mainAny == upAny && mainAny == loAny,
+                  "Lookahead PDC aligns Main, Upper, and Lower aux bus onsets (64 samples)");
+
+            // Sustain a block, then step CC 7 -> 0 and confirm Upper/Lower ramp smoothly (matching Main, not snapping to 0).
+            juce::MidiBuffer mEmpty;
+            auxBuf.clear();
+            auxProc.processBlock(auxBuf, mEmpty);
+            auxBuf.clear();
+            juce::MidiBuffer mMute;
+            mMute.addEvent(juce::MidiMessage::controllerEvent(1, 7, 0), 0);
+            auxProc.processBlock(auxBuf, mMute);
+            float upHeadRms = 0.0f, loHeadRms = 0.0f;
+            for (int i = 64; i < 96; ++i) {
+                const float u = auxBuf.getSample(2, i);
+                const float l = auxBuf.getSample(4, i);
+                upHeadRms += u * u;
+                loHeadRms += l * l;
+            }
+            auxBuf.clear();
+            auxProc.processBlock(auxBuf, mEmpty);
+            const float upEndMag = auxBuf.getMagnitude(2, 64, 192);
+            const float loEndMag = auxBuf.getMagnitude(4, 64, 192);
+            check(upHeadRms > 1e-4f && loHeadRms > 1e-4f && upEndMag < 1e-5f && loEndMag < 1e-5f,
+                  "Upper/Lower aux buses ramp volume smoothly to 0 on CC 7 step");
+        }
+
         ext.rt.ignoreProgramChange = false;
         proc.applyExtendedSettings(ext);
     }

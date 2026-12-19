@@ -992,6 +992,15 @@ bool Am08Processor::isBusesLayoutSupported(const BusesLayout &layouts) const
     return true;
 }
 
+void Am08Processor::resetAuxDelay() noexcept
+{
+    auxUpL_.fill(0.0f);
+    auxUpR_.fill(0.0f);
+    auxLoL_.fill(0.0f);
+    auxLoR_.fill(0.0f);
+    auxDelayPos_ = 0;
+}
+
 void Am08Processor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     preparedRate_ = sampleRate;
@@ -1000,6 +1009,8 @@ void Am08Processor::prepareToPlay(double sampleRate, int samplesPerBlock)
     engine.prepare(sampleRate);
     postFx_.prepare(sampleRate);
     safetyLimiter_.prepare(sampleRate);
+    resetAuxDelay();
+    prevAuxLookahead_ = false;
     for (int part = 0; part < NPART; part++)
         patchQueue_.push({part, currentProgram(part)});
     for (int i = NPARTPATCH; i < NPARAM; i++)
@@ -1016,6 +1027,8 @@ void Am08Processor::reset()
     engine.panic();
     postFx_.reset();
     safetyLimiter_.reset();
+    resetAuxDelay();
+    prevAuxLookahead_ = false;
 }
 
 void Am08Processor::handleMidi(const juce::MidiMessage &m, bool ccConsumed)
@@ -1246,6 +1259,8 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
             engine.panic();
             postFx_.reset();
             safetyLimiter_.reset();
+            resetAuxDelay();
+            prevAuxLookahead_ = false;
             keyboardState.reset();
             midiCc.clearPerformance();
             ccVolScale_ = 1.0f;
@@ -1387,18 +1402,56 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
             L[i] *= (lastGain + gStep * static_cast<float>(i));
     }
     if (upL && upR) {
-        for (int i = 0; i < n; ++i) { upL[i] *= gain; upR[i] *= gain; }
+        for (int i = 0; i < n; ++i) {
+            const float g = lastGain + gStep * static_cast<float>(i);
+            upL[i] *= g;
+            upR[i] *= g;
+        }
     }
     if (loL && loR) {
-        for (int i = 0; i < n; ++i) { loL[i] *= gain; loR[i] *= gain; }
+        for (int i = 0; i < n; ++i) {
+            const float g = lastGain + gStep * static_cast<float>(i);
+            loL[i] *= g;
+            loR[i] *= g;
+        }
     }
     lastGain = gain;
 
-    const auto limMode = audioRt_.zeroLatencyMode
-                             ? (audioRt_.limiterMode == static_cast<int>(suite::SafetyLimiter::Mode::Lookahead)
-                                    ? suite::SafetyLimiter::Mode::Brickwall
-                                    : static_cast<suite::SafetyLimiter::Mode>(std::clamp(audioRt_.limiterMode, 0, 3)))
-                             : static_cast<suite::SafetyLimiter::Mode>(std::clamp(audioRt_.limiterMode, 0, 3));
+    const auto limMode = suite::SafetyLimiter::effectiveMode(audioRt_.limiterMode, audioRt_.zeroLatencyMode);
+    const bool auxLookahead = (limMode == suite::SafetyLimiter::Mode::Lookahead);
+    if (auxLookahead && !prevAuxLookahead_)
+        resetAuxDelay();
+    prevAuxLookahead_ = auxLookahead;
+    if (auxLookahead) {
+        const bool hasUp = (upL != nullptr && upR != nullptr);
+        const bool hasLo = (loL != nullptr && loR != nullptr);
+        if (hasUp || hasLo) {
+            constexpr int mask = kAuxDelaySize - 1;
+            int pos = auxDelayPos_;
+            for (int i = 0; i < n; ++i) {
+                const float ul = hasUp ? upL[i] : 0.0f;
+                const float ur = hasUp ? upR[i] : 0.0f;
+                const float ll = hasLo ? loL[i] : 0.0f;
+                const float lr = hasLo ? loR[i] : 0.0f;
+                if (hasUp) {
+                    upL[i] = auxUpL_[static_cast<size_t>(pos)];
+                    upR[i] = auxUpR_[static_cast<size_t>(pos)];
+                }
+                if (hasLo) {
+                    loL[i] = auxLoL_[static_cast<size_t>(pos)];
+                    loR[i] = auxLoR_[static_cast<size_t>(pos)];
+                }
+                auxUpL_[static_cast<size_t>(pos)] = ul;
+                auxUpR_[static_cast<size_t>(pos)] = ur;
+                auxLoL_[static_cast<size_t>(pos)] = ll;
+                auxLoR_[static_cast<size_t>(pos)] = lr;
+                pos = (pos + 1) & mask;
+            }
+            auxDelayPos_ = pos;
+        } else {
+            resetAuxDelay();
+        }
+    }
     safetyLimiter_.setMode(limMode);
     safetyLimiter_.setMasterVolumeDb(audioRt_.masterVolumeDb);
     safetyLimiter_.setCeilingDb(audioRt_.limiterCeilingDb);

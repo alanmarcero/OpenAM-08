@@ -208,6 +208,13 @@ private:
     suite::AbCompareSlots abSlots_;
     juce::MemoryBlock patchClipboard_;
     bool applyingSnapshot_ = false;
+    static constexpr int kAuxDelaySize = suite::SafetyLimiter::kLookaheadSamples;
+    static_assert((kAuxDelaySize & (kAuxDelaySize - 1)) == 0, "kAuxDelaySize must be a power of two");
+    std::array<float, kAuxDelaySize> auxUpL_{}, auxUpR_{}, auxLoL_{}, auxLoR_{};
+    int auxDelayPos_ = 0;
+    bool prevAuxLookahead_ = false;
+    void resetAuxDelay() noexcept;
+
     std::vector<float> monoScratchR_;
 
     void publishRtSettings();
