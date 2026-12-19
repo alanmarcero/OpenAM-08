@@ -278,9 +278,8 @@ void Engine::setParam(int p, int v)
     P[p] = (int16_t)clampf((float)v, (float)paramDef(p).lo, (float)paramDef(p).hi);
     if (P[p] == old)
         return;
-    const int knob = p % NPATCH;
-    if (p < NPARTPATCH && (knob == CUTOFF || knob == RESO || knob == ENV_MOD || knob == HPF) && partSilent(p / NPATCH))
-        parts[p / NPATCH].resS = -1.0f;              // the part is silent, so the knob snaps instead of gliding
+    if (p < NPARTPATCH && partSilent(p / NPATCH))
+        parts[p / NPATCH].resS = -1.0f;              // the part is silent, so a smoothed knob snaps instead of gliding
     // These parameters change where keys go: release every key so none sticks.
     const int q = p - NPARTPATCH;
     if (p == partParam(UPPER, ASSIGN) || p == partParam(LOWER, ASSIGN) || q == KEY_MODE || q == SPLIT_POINT ||
@@ -1225,8 +1224,8 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     float tgt[NSM];
     tgt[SM_INC1] = minf(hz1 / fos, 0.45f);
     tgt[SM_INC2] = minf(hz2 / fos, 0.45f);
-    tgt[SM_G1] = poly(MIX_POLY, 255 - Q[MIX]);
-    tgt[SM_G2] = poly(MIX_POLY, Q[MIX]);
+    tgt[SM_G1] = ps.mix1S;
+    tgt[SM_G2] = ps.mix2S;
     tgt[SM_U] = uBase;
     tgt[SM_K] = RES_MAX * std::pow(res, 1.25f);
     tgt[SM_COMP] = 1.0f + res;                   // makes up part of the resonance's level loss, as the JP-08 does
@@ -1236,7 +1235,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const float pwmScale = src == PS_ENV1 ? 1.2f : 1.0f;
     tgt[SM_PWM] = pwmScale * (float)Q[PWM] * (1.0f / 255.0f) * (src == PS_LFO ? 0.5f + 0.5f * lfo : 1.0f);
     const float trem = AMP_LFO_DEPTH[Q[AMP_LFO_MOD]];
-    tgt[SM_LEVEL] = (float)Q[AMP_LEVEL] * (1.0f / 255.0f) * (1.0f - trem * 0.5f * (1.0f - ps.lfoOut)) * v.vel *
+    tgt[SM_LEVEL] = ps.ampS * (1.0f - trem * 0.5f * (1.0f - ps.lfoOut)) * v.vel *
                     uniGain(v.uniCount);
     const float uPan = uniPan(v.uniIdx, v.uniCount) * (float)P[perfParam(UNISON_SPREAD)] * 0.01f;
     const float pan = clampf(uPan + (uPan == 0.0f ? v.spreadPan * stereoVoiceSpread : 0.0f), -1.0f, 1.0f);
@@ -1461,7 +1460,7 @@ void Engine::chunk()
     clockChunk();
     for (int p = 0; p < NPART; p++) {
         lfoChunk(p);
-        // CUTOFF, RESO, ENV MOD and HPF glide for 5 ms, so a jump does not click. resS -1 snaps them.
+        // CUTOFF, RESO, ENV MOD, HPF, AMP LEVEL and MIX glide for 5 ms, so a jump does not click. resS -1 snaps them.
         PartState &ps = parts[p];
         const int16_t *Q = P + p * NPATCH;
         const float cut = 10.625f * poly(CUTOFF_POLY, Q[CUTOFF]), res = (float)Q[RESO] * (1.0f / 255.0f);
@@ -1470,6 +1469,9 @@ void Engine::chunk()
         ps.resS += (res - ps.resS) * k;
         ps.envS += (knotsLut<T_ENV_OCT, false>(Q[ENV_MOD]) - ps.envS) * k;
         ps.hpfS += (knotsLut<T_HPF_HZ, true>(Q[HPF]) - ps.hpfS) * k;
+        ps.ampS += ((float)Q[AMP_LEVEL] * (1.0f / 255.0f) - ps.ampS) * k;
+        ps.mix1S += (poly(MIX_POLY, 255 - Q[MIX]) - ps.mix1S) * k;
+        ps.mix2S += (poly(MIX_POLY, Q[MIX]) - ps.mix2S) * k;
         std::memset(partOutL[p], 0, sizeof partOutL[p]);
         std::memset(partOutR[p], 0, sizeof partOutR[p]);
     }
