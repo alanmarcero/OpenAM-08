@@ -302,6 +302,33 @@ int main(int argc, char **argv)
               low.rms, high.rms);
     }
 
+    // Start 30 ms before a sixteenth or one sample past the midpoint, inside a partial DSP chunk.
+    for (int lead : {1323, 2755}) {
+        Engine &arp = *fresh(SR, testPatch({}));
+        arp.setParam(perfParam(HOST_SYNC), 1);
+        arp.setParam(perfParam(ARP_RATE), 3);
+        arp.setParam(perfParam(ARP), ARP_UP);
+        float left[6], right[6];
+        arp.render(left, right, 3);
+        arp.host(true, 0.25 - 2.0 * (lead + 6) / SR, 120.0);
+        arp.beginRenderBlock();
+        arp.render(left, right, 6);
+        arp.noteOn(60, 100);
+        play(arp, SR, 0.04f);
+        CHECK(arp.midiOutEventsCount() == 1 && arp.midiOutEvents()[0].noteOn,
+              "synced arp cut off or repeated the first key at the nearby clock edge");
+        play(arp, SR, 0.04f);
+        CHECK(arp.midiOutEventsCount() == 2 && !arp.midiOutEvents()[1].noteOn,
+              "synced arp restarted before the first gate had finished");
+        play(arp, SR, 0.12f);
+        CHECK(arp.midiOutEventsCount() == 3 && !arp.midiOutEvents()[1].noteOn && arp.midiOutEvents()[2].noteOn,
+              "synced arp missed the following sixteenth");
+        arp.noteOff(60);
+        arp.noteOn(60, 100);
+        CHECK(arp.midiOutEventsCount() == 5 && !arp.midiOutEvents()[3].noteOn && arp.midiOutEvents()[4].noteOn,
+              "synced arp lost a deliberate fast restrike");
+    }
+
     // ARPEGGIO keeps a short sound going while the chord is held; HOLD keeps it after key-up.
     {
         const Program pluck = testPatch({{ENV2_D, 40}, {ENV2_S, 0}, {ENV2_R, 20}});

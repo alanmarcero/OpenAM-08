@@ -461,9 +461,13 @@ void Engine::keyDown(int note, int vel)
         if (!arpRunning && arpN > 0) {
             arpRunning = true;
             arpI = -1;
-            if (!(P[perfParam(HOST_SYNC)] && hostPlaying))
+            const bool followHost = P[perfParam(HOST_SYNC)] && hostPlaying;
+            if (!followHost)
                 pos = 0.0;
-            arpStepIdx = (long)std::floor(pos * ARP_STEPS_PER_BEAT[P[perfParam(ARP_RATE)]]);
+            const double start = followHost ? hostPpq + blockRenderPos * hostBpm / (60.0 * sr) : 0.0;
+            const double step = start * ARP_STEPS_PER_BEAT[P[perfParam(ARP_RATE)]];
+            arpStepIdx = (long)std::floor(step);
+            arpGateOff = step + 0.5;
             arpStep();
         }
         return;
@@ -1108,15 +1112,18 @@ void Engine::clockChunk()
         return;
     const double x = pos * ARP_STEPS_PER_BEAT[P[perfParam(ARP_RATE)]];
     const long s = (long)std::floor(x);
-    if (s < arpStepIdx - 1 || s > arpStepIdx + 64)
-        arpStepIdx = s - 1;                       // the host jumped: restart from here
     if (s != arpStepIdx) {
+        // A late key-down already played this beat. Give it the full half-step gate.
+        const bool alreadyPlayed = s == arpStepIdx + 1 && (double)s <= arpGateOff;
         arpStepIdx = s;
-        arpStep();
-        return;
+        if (!alreadyPlayed) {
+            arpStep();
+            arpGateOff = (double)s + 0.5;
+            return;
+        }
     }
-    if (x - (double)s >= 0.5)
-        lineOff();                                // each note lasts half a step, so the next note retriggers
+    if (x >= arpGateOff)
+        lineOff();
 }
 
 void Engine::lfoChunk(int part)
