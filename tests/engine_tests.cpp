@@ -985,6 +985,36 @@ int main(int argc, char **argv)
         CHECK(after / before < 2.0f, "CE-1 INTENSITY 0 to 127 steps the output %.1fx (was 88.7x)", after / before);
     }
 
+    // AM08-010: LFO NOISE has the same depth below 200 Hz at any sample rate.
+    {
+        // The tremolo depth: the standard deviation of the squared output, low-passed twice at 200 Hz.
+        auto tremolo = [](float sr) {
+            Engine &e = *fresh(sr, testPatch({{OSC1_RANGE, 5}, {OSC1_WAVE, W1_SINE}, {MIX, 0}, {ENV2_A, 0}, {ENV2_S, 255},
+                                              {LFO_WAVE, LW_NOISE}, {LFO_DELAY, 0}, {AMP_LFO_MOD, 3}}));
+            e.setParam(perfParam(CHORUS), CH_OFF);
+            e.noteOn(69, 127);
+            const int n = (int)sr * 2, from = n / 2;
+            std::vector<float> L((size_t)n), R((size_t)n);
+            e.render(L.data(), R.data(), n);
+            const float k = 1.0f - std::exp(-2.0f * (float)M_PI * 200.0f / sr);
+            float a = 0.0f, b = 0.0f;
+            double sum = 0.0, sum2 = 0.0;
+            for (int i = 0; i < n; i++) {
+                a += (L[(size_t)i] * L[(size_t)i] - a) * k;
+                b += (a - b) * k;
+                if (i >= from) {
+                    sum += b;
+                    sum2 += (double)b * b;
+                }
+            }
+            const double mean = sum / (n - from);
+            return (float)std::sqrt(sum2 / (n - from) - mean * mean);
+        };
+        const float at44 = tremolo(44100.0f), r96 = tremolo(96000.0f) / at44, r192 = tremolo(192000.0f) / at44;
+        CHECK(std::fabs(r96 - 1.0f) < 0.15f && std::fabs(r192 - 1.0f) < 0.15f,
+              "LFO NOISE depth at 96 and 192 kHz: %.2f and %.2f of the 44.1 kHz depth (was 0.73 and 0.53)", r96, r192);
+    }
+
     if (fails == 0)
         std::printf("all engine tests passed\n");
     return fails == 0 ? 0 : 1;
