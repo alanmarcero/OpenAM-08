@@ -898,7 +898,7 @@ void Engine::allOff()
     arpN = 0;
     arpI = -1;
     arpRunning = arpLatched = false;
-    lineNote = -1;
+    lineOff();
     seqNote = -1;
     seqTied = false;
     std::fill(holdKeys, holdKeys + 128, false);
@@ -939,7 +939,6 @@ void Engine::panic()
     std::memset(mpeChPress, 0, sizeof mpeChPress);
     susOn = false;
     gpos = CH;
-    midiOutCount = 0;
 }
 
 void Engine::host(bool playing, double ppq, double bpm)
