@@ -171,7 +171,7 @@ private:
     std::atomic<float> *raw[am::NPARAM] = {};
     int16_t sent[am::NPARAM] = {};
     int program[am::NPART] = {0, 0};
-    float lastGain = -1.0f;
+    am::Glide gainGlide_;
     float ccVolScale_ = 1.0f;
     float ccExprScale_ = 1.0f;
     double preparedRate_ = 48000.0;
