@@ -1019,8 +1019,8 @@ int main(int argc, char **argv)
     {
         // The largest second difference after the jump, over the larger of the steady values before and after.
         auto jumpRatio = [SR](int param, int from, int to, int cutoff) {
-            Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_SINE}, {MIX, 0}, {ENV2_A, 0}, {ENV2_S, 255}, {CUTOFF, cutoff},
-                                              {KEY_FOLLOW, 0}, {param, from}}));
+            Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_SINE}, {OSC2_WAVE, W2_SINE}, {MIX, 0}, {ENV2_A, 0}, {ENV2_S, 255},
+                                              {CUTOFF, cutoff}, {KEY_FOLLOW, 0}, {param, from}}));
             e.setParam(perfParam(CHORUS), CH_OFF);
             e.noteOn(57, 127);
             const int n = 44096;
@@ -1043,12 +1043,16 @@ int main(int argc, char **argv)
         const float envMod = jumpRatio(ENV_MOD, 0, 255, 60), hpf = jumpRatio(HPF, 0, 255, 255);
         CHECK(envMod < 4.0f && hpf < 4.0f, "ENV MOD 0 to 255 jump %.1fx, HPF 0 to 255 jump %.1fx (was 20.1x and 20.4x)",
               envMod, hpf);
+        const float amp = jumpRatio(AMP_LEVEL, 255, 0, 255), mix = jumpRatio(MIX, 0, 255, 255);
+        CHECK(amp < 4.0f && mix < 4.0f, "AMP LEVEL 255 to 0 jump %.1fx, MIX 0 to 255 jump %.1fx", amp, mix);
     }
 
     // AM08-012: a patch or filter knob change with nothing sounding does not glide into the next note.
     {
-        const Program a = testPatch({{CUTOFF, 30}, {RESO, 0}, {ENV_MOD, 0}, {HPF, 0}, {ENV2_A, 0}, {ENV2_S, 255}});
-        const Program b = testPatch({{CUTOFF, 220}, {RESO, 220}, {ENV_MOD, 200}, {HPF, 120}, {ENV2_A, 0}, {ENV2_S, 255}});
+        const Program a = testPatch({{CUTOFF, 30}, {RESO, 0}, {ENV_MOD, 0}, {HPF, 0}, {AMP_LEVEL, 255}, {MIX, 0}, {ENV2_A, 0},
+                                     {ENV2_S, 255}});
+        const Program b = testPatch({{CUTOFF, 220}, {RESO, 220}, {ENV_MOD, 200}, {HPF, 120}, {AMP_LEVEL, 160}, {MIX, 200},
+                                     {ENV2_A, 0}, {ENV2_S, 255}});
         const int lead = 4096, n = 4410;
         std::vector<float> L((size_t)lead), R((size_t)lead), refL((size_t)n), outL((size_t)n), outR((size_t)n);
         static Engine ref;
@@ -1064,7 +1068,7 @@ int main(int argc, char **argv)
             e.render(L.data(), R.data(), lead);
             for (int part = 0; part < NPART; part++) {
                 if (byKnob) {
-                    for (int q : {CUTOFF, RESO, ENV_MOD, HPF})
+                    for (int q : {CUTOFF, RESO, ENV_MOD, HPF, AMP_LEVEL, MIX})
                         e.setParam(partParam(part, q), b.p[q]);
                 } else {
                     e.setPatch(part, b);
