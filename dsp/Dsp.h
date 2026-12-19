@@ -72,17 +72,27 @@ inline float sinTurn(float ph)
     return 0.225f * (y * std::fabs(y) - y) + y;
 }
 
-/* A one-pole glide with a fixed time: a value read once per host block changes the same way at any block size */
+/* A linear ramp of fixed length: it reaches each new target in exactly len samples, at any block size */
 struct Glide {
-    float k = 1.0f, y = -1.0f;                       /* y -1: the next target snaps */
+    float y = -1.0f, to = 0.0f, step = 0.0f;         /* y -1: the next target snaps */
+    int len = 1, left = 0;
     void prepare(double sr, float sec)
     {
-        k = 1.0f - std::exp(-1.0f / (sec * (float)sr));
+        len = (int)std::lround(maxf(sec * (float)sr, 1.0f));
         y = -1.0f;
+        left = 0;
     }
     float next(float target)
     {
-        y = y < 0.0f ? target : y + (target - y) * k;
+        if (y < 0.0f) {
+            y = to = target;
+        } else if (std::fabs(target - to) > 0.0f) {  /* a new target: ramp from the current value */
+            to = target;
+            step = (to - y) / (float)len;
+            left = len;
+        }
+        if (left > 0)
+            y = --left > 0 ? y + step : to;
         return y;
     }
 };

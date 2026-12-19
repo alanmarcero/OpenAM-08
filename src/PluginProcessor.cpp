@@ -1016,7 +1016,7 @@ void Am08Processor::prepareToPlay(double sampleRate, int samplesPerBlock)
     for (int i = NPARTPATCH; i < NPARAM; i++)
         sent[i] = -1;
     patternsAppliedGen_ = 0;
-    gainGlide_.prepare(sampleRate, 0.01f);
+    gainGlide_.prepare(sampleRate, 0.005f);
     ccVolScale_ = 1.0f;
     ccExprScale_ = 1.0f;
     syncLatencyIfNeeded();
