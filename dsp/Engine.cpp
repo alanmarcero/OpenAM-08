@@ -226,6 +226,7 @@ void Engine::prepare(double sampleRate)
     std::fill(holdKeys, holdKeys + 128, false);
     for (auto &ps : parts) {
         ps.lfoPh = ps.lfoHeld = ps.lfoOut = ps.lfoFade = ps.noisePh = ps.noise = 0.0f;
+        ps.resS = -1.0f;
         ps.nHeld = 0;
         ps.rotate = 0;
     }
@@ -1206,10 +1207,10 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const float fos = sr * (float)os;
 
     // The VCF cutoff, in the JP-08's octave units.
-    const float res = (float)Q[RESO] * (1.0f / 255.0f);
+    const float res = ps.resS;
     const float atExpr = maxf(chPressureV, maxf(v.polyAt, mpeOn ? v.mpePress : 0.0f));
     const float slideExpr = mpeOn ? v.mpeSlide : 0.0f;
-    const float uBase = 10.625f * poly(CUTOFF_POLY, Q[CUTOFF]) + 0.1666f + minf((1.0f - res) * 0.5f, 0.075f) +
+    const float uBase = ps.cutS + 0.1666f + minf((1.0f - res) * 0.5f, 0.075f) +
                         1.2f * (float)Q[KEY_FOLLOW] * (1.0f / 255.0f) * (key - 60.0f) / 12.0f +
                         poly(LFO_FILTER_POLY, Q[FLT_LFO_MOD]) * lfo + atExpr * 1.6f + slideExpr * 2.2f;
     const bool fromEnv1 = Q[ENV_MOD_SRC] == ES_ENV1;
@@ -1455,6 +1456,13 @@ void Engine::chunk()
     clockChunk();
     for (int p = 0; p < NPART; p++) {
         lfoChunk(p);
+        // CUTOFF and RESO glide for 5 ms, so a jump does not click. The first chunk snaps.
+        PartState &ps = parts[p];
+        const int16_t *Q = P + p * NPATCH;
+        const float cut = 10.625f * poly(CUTOFF_POLY, Q[CUTOFF]), res = (float)Q[RESO] * (1.0f / 255.0f);
+        const float k = ps.resS < 0.0f ? 1.0f : kc;
+        ps.cutS += (cut - ps.cutS) * k;
+        ps.resS += (res - ps.resS) * k;
         std::memset(partOutL[p], 0, sizeof partOutL[p]);
         std::memset(partOutR[p], 0, sizeof partOutR[p]);
     }
