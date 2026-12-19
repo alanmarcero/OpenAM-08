@@ -1314,7 +1314,6 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
 
     uiMidi.removeNextBlockOfMessages(midi, n);
     keyboardState.processNextMidiBuffer(midi, 0, n, true);
-    engine.beginRenderBlock();
 
     auto renderSpan = [&](int start, int count) {
         if (count <= 0)
@@ -1380,6 +1379,7 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
         else
             midi.addEvent(juce::MidiMessage::noteOff(1, outEv[i].note), pos);
     }
+    engine.beginRenderBlock();                   // after the copy, so a note-off sent before rendering is kept
 
     if (R != nullptr) {
         postFx_.process(L, R, n, audioRt_.postFx, bpm);

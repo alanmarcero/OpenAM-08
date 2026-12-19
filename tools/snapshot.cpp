@@ -134,6 +134,46 @@ int main(int argc, char **argv)
         block({});
     }
     {
+        // The arpeggiator's MIDI out: a stop sends the playing note's note-off, so a synth it drives does not stick.
+        int open = 0;                            // MIDI-out note-ons without their note-off yet
+        auto run = [&](juce::MidiBuffer m) {
+            buf.clear();
+            proc.processBlock(buf, m);           // m now holds the MIDI out
+            for (const auto meta : m)
+                open += meta.getMessage().isNoteOn() ? 1 : meta.getMessage().isNoteOff() ? -1 : 0;
+        };
+        auto openAfterStop = [&](auto stop) {
+            juce::MidiBuffer key;
+            key.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8)100), 0);
+            proc.setValue(am::perfParam(am::ARP), am::ARP_UP);
+            run(key);
+            for (int b = 0; b < 100 && open == 0; b++)
+                run({});
+            const int playing = open;
+            stop();
+            run({});
+            const int left = open;
+            juce::MidiBuffer up;
+            up.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+            run(up);
+            proc.setValue(am::perfParam(am::ARP), am::ARP_OFF);
+            run({});
+            open = 0;
+            return playing == 1 ? left : -1;     // -1: the arpeggiator never played
+        };
+        auto cc = [&](int number) {
+            juce::MidiBuffer m;
+            m.addEvent(juce::MidiMessage::controllerEvent(1, number, 0), 0);
+            run(m);
+        };
+        const int arpOff = openAfterStop([&] { proc.setValue(am::perfParam(am::ARP), am::ARP_OFF); });
+        const int allNotesOff = openAfterStop([&] { cc(123); });
+        const int allSoundOff = openAfterStop([&] { cc(120); });
+        check(arpOff == 0 && allNotesOff == 0 && allSoundOff == 0,
+              juce::String::formatted("ARP OFF, CC 123 and CC 120 send the arpeggiator's last MIDI note-off "
+                                      "(notes left on %d, %d, %d)", arpOff, allNotesOff, allSoundOff).toRawUTF8());
+    }
+    {
         const int cutoff = am::partParam(am::UPPER, am::CUTOFF);
         const int host = proc.value(cutoff);
         check(proc.midiCc.assignment("u_cutoff") == 74, "a new instance has the JP-08's CC 74 on VCF CUTOFF");
