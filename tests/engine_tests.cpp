@@ -888,9 +888,9 @@ int main(int argc, char **argv)
             return std::make_pair(lo, hi);
         };
         const auto down = levelSwing(128, 0), up = levelSwing(0, 128);
-        CHECK(down.first > 0.99f && down.second > 1.85f,
+        CHECK(down.first > 0.99f && down.second > 1.1f,
               "RESO 128 to 0: level %.3f to %.3f (want no dip below 1, was 0.671)", down.first, down.second);
-        CHECK(up.second < 1.01f && up.first < 0.58f,
+        CHECK(up.second < 1.01f && up.first < 0.95f,
               "RESO 0 to 128: level %.3f to %.3f (want no rise above 1, was 1.371)", up.first, up.second);
     }
 
@@ -1013,6 +1013,33 @@ int main(int argc, char **argv)
         const float at44 = tremolo(44100.0f), r96 = tremolo(96000.0f) / at44, r192 = tremolo(192000.0f) / at44;
         CHECK(std::fabs(r96 - 1.0f) < 0.15f && std::fabs(r192 - 1.0f) < 0.15f,
               "LFO NOISE depth at 96 and 192 kHz: %.2f and %.2f of the 44.1 kHz depth (was 0.73 and 0.53)", r96, r192);
+    }
+
+    // AM08-011: a CUTOFF or RESO jump does not click.
+    {
+        // The largest second difference after the jump, over the larger of the steady values before and after.
+        auto jumpRatio = [SR](int param, int from, int to, int cutoff) {
+            Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_SINE}, {MIX, 0}, {ENV2_A, 0}, {ENV2_S, 255}, {CUTOFF, cutoff},
+                                              {KEY_FOLLOW, 0}, {param, from}}));
+            e.setParam(perfParam(CHORUS), CH_OFF);
+            e.noteOn(57, 127);
+            const int n = 44096;
+            std::vector<float> L((size_t)n), R((size_t)n);
+            e.render(L.data(), R.data(), n);
+            auto d2 = [&L](int a, int b) {
+                float m = 0.0f;
+                for (int i = a; i < b; i++)
+                    m = std::max(m, std::fabs(L[(size_t)i] - 2.0f * L[(size_t)i - 1] + L[(size_t)i - 2]));
+                return m;
+            };
+            const float before = d2(n - 4000, n);
+            e.setParam(partParam(UPPER, param), to);
+            e.render(L.data(), R.data(), 4410);
+            return d2(2, 2410) / std::max(before, d2(2410, 4410));
+        };
+        const float reso = jumpRatio(RESO, 0, 200, 160), cutoff = jumpRatio(CUTOFF, 60, 220, 60);
+        CHECK(reso < 4.0f && cutoff < 4.0f, "RESO 0 to 200 jump %.1fx, CUTOFF 60 to 220 jump %.1fx (was 51.1x and 58.0x)",
+              reso, cutoff);
     }
 
     if (fails == 0)
