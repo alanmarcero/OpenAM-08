@@ -114,8 +114,9 @@ private:
     struct PartState {
         float lfoPh = 0.0f, lfoHeld = 0.0f, lfoOut = 0.0f, lfoFade = 0.0f;   // lfoFade: the DELAY TIME fade-in
         float noisePh = 0.0f, noise = 0.0f;                                  // the NOISE wave's clock and value
-        // The smoothed CUTOFF, RESO, ENV MOD, HPF, AMP LEVEL and MIX. resS -1 makes the next chunk snap them.
+        // The smoothed knobs (see chunk()). resS -1 makes the next chunk snap them.
         float cutS = 0.0f, resS = -1.0f, envS = 0.0f, hpfS = 0.0f, ampS = 0.0f, mix1S = 0.0f, mix2S = 0.0f;
+        float fltLfoS = 0.0f, tremS = 0.0f;
         Held held[NKEYS];                            // in press order; SOLO and UNISON play the last
         int nHeld = 0;
         int rotate = 0;                              // POLY1's next voice
