@@ -838,6 +838,35 @@ int main(int argc, char **argv)
               "PWM PS_ENV1 polarity: normal duty=%.3f, invert duty=%.3f", dutyNorm, dutyInv);
     }
 
+    // AM08-005: a RESO change does not dip or overshoot the level.
+    {
+        auto levelSwing = [SR](int from, int to) {
+            Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_SINE}, {MIX, 0}, {CUTOFF, 255}, {RESO, from},
+                                              {ENV_MOD, 0}, {HPF, 0}, {KEY_FOLLOW, 0}, {ENV2_A, 0}, {ENV2_S, 255},
+                                              {AMP_LEVEL, 255}}));
+            e.setParam(perfParam(CHORUS), CH_OFF);
+            e.noteOn(0, 127);                     // 8 Hz: almost constant for 48 samples
+            const int n = 16000;
+            std::vector<float> L((size_t)n), R((size_t)n);
+            std::vector<float> upL((size_t)n), upR((size_t)n), loL((size_t)n), loR((size_t)n);
+            e.renderMulti(L.data(), R.data(), upL.data(), upR.data(), loL.data(), loR.data(), n);
+            const float before = upL[(size_t)n - 1];
+            e.setParam(partParam(UPPER, RESO), to);
+            e.renderMulti(L.data(), R.data(), upL.data(), upR.data(), loL.data(), loR.data(), 48);
+            float lo = 1e9f, hi = -1e9f;
+            for (int i = 0; i < 48; i++) {
+                lo = std::min(lo, upL[(size_t)i] / before);
+                hi = std::max(hi, upL[(size_t)i] / before);
+            }
+            return std::make_pair(lo, hi);
+        };
+        const auto down = levelSwing(128, 0), up = levelSwing(0, 128);
+        CHECK(down.first > 0.99f && down.second > 1.85f,
+              "RESO 128 to 0: level %.3f to %.3f (want no dip below 1, was 0.671)", down.first, down.second);
+        CHECK(up.second < 1.01f && up.first < 0.58f,
+              "RESO 0 to 128: level %.3f to %.3f (want no rise above 1, was 1.371)", up.first, up.second);
+    }
+
     if (fails == 0)
         std::printf("all engine tests passed\n");
     return fails == 0 ? 0 : 1;

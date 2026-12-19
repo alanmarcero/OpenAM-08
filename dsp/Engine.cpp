@@ -1208,6 +1208,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     tgt[SM_G2] = poly(MIX_POLY, Q[MIX]);
     tgt[SM_U] = uBase;
     tgt[SM_K] = RES_MAX * std::pow(res, 1.25f);
+    tgt[SM_COMP] = 1.0f + res;                   // makes up part of the resonance's level loss, as the JP-08 does
     const float hpG = std::tan(minf(PI * knotsLut<T_HPF_HZ, true>(Q[HPF]) / fos, 1.414f));
     tgt[SM_HPF] = hpG / (1.0f + hpG);
     const int src = Q[PWM_SRC];
@@ -1249,7 +1250,6 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     float xmodComp = calcXmodComp(low, w2, xu, wv2.pw, wv2.dc);
     float prevPw2 = wv2.pw;
     const bool m12 = Q[SLOPE] == SL_12;
-    const float comp = 1.0f + res;               // makes up part of the resonance's level loss, as the JP-08 does
     const float *cut = cutoffTable();
 
     if (!v.smInit) {
@@ -1401,7 +1401,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
                     y2 = y;
             }
             v.y4 = u;
-            yos[q] = (m12 ? y2 : u) * comp;
+            yos[q] = (m12 ? y2 : u) * cur[SM_COMP];
         }
         float y = yos[0];
         if (os == 2)

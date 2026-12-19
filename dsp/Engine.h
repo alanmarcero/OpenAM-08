@@ -75,7 +75,7 @@ public:
 private:
     enum { ES_IDLE, ES_ATT, ES_DEC, ES_REL };
     // Per-chunk values that a voice ramps across the chunk.
-    enum { SM_INC1, SM_INC2, SM_G1, SM_G2, SM_U, SM_K, SM_HPF, SM_PWM, SM_LEVEL, SM_PANL, SM_PANR, NSM };
+    enum { SM_INC1, SM_INC2, SM_G1, SM_G2, SM_U, SM_K, SM_COMP, SM_HPF, SM_PWM, SM_LEVEL, SM_PANL, SM_PANR, NSM };
     struct Voice {
         int part = UPPER, key = -1, note = -1;       // key: a MIDI key, K_LINE or K_STACK; -1 when free
         bool gate = false, used = false;
