@@ -91,6 +91,7 @@ private:
         HalfBand os1, os2;
         float sm[NSM] = {};
         bool smInit = false;
+        int os = 1;                                  // the oversampling, set at the note's first chunk
         float fade = 1.0f;                           // voice steal: fade out, then start pendNote
         int pendNote = -1, pendKey = -1, pendVel = 0, pendPart = UPPER;
         int pendUniIdx = 0, pendUniCount = 1;

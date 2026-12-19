@@ -1203,11 +1203,15 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     // An estimate; the JP-08's low range is not measured.
     const float semis2 = (float)osc2Semitones(Q[OSC2_RANGE]) + tune2 + (to2 ? lfoSemis : 0.0f);
     const float hz2 = (low ? 0.3f : tuneHz) * fexp2((low ? semis2 + 36.0f : base + semis2 - 69.0f) / 12.0f);
-    int os = qualityOverride > 0 ? qualityOverride : (P[perfParam(QUALITY)] ? 4 : 2); // oversampling for the VCOs and VCF: HIGH 4x, ECO 2x
-    if (sr > 80000.0f && os > 1)
-        os = std::max(1, os / 2);
-    if (sr > 160000.0f)
-        os = 1;
+    // A voice keeps its oversampling until its next note, so a QUALITY switch does not glitch it.
+    if (!v.smInit) {
+        v.os = qualityOverride > 0 ? qualityOverride : (P[perfParam(QUALITY)] ? 4 : 2); // for the VCOs and VCF: HIGH 4x, ECO 2x
+        if (sr > 80000.0f && v.os > 1)
+            v.os = std::max(1, v.os / 2);
+        if (sr > 160000.0f)
+            v.os = 1;
+    }
+    const int os = v.os;
     const float fos = sr * (float)os;
 
     // The VCF cutoff, in the JP-08's octave units.
