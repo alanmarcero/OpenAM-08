@@ -143,6 +143,7 @@ private:
     double pos = 0.0;
     float bpmCur = 120.0f;
     long arpStepIdx = -1;
+    double arpGateOff = 0.0;
     int8_t arpNotes[NKEYS];
     int arpN = 0, arpI = -1, arpDir = 1, arpVel = 100;
     bool arpRunning = false, arpLatched = false;
