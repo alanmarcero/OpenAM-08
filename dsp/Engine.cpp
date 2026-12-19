@@ -1216,7 +1216,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const float slideExpr = mpeOn ? v.mpeSlide : 0.0f;
     const float uBase = ps.cutS + 0.1666f + minf((1.0f - res) * 0.5f, 0.075f) +
                         1.2f * (float)Q[KEY_FOLLOW] * (1.0f / 255.0f) * (key - 60.0f) / 12.0f +
-                        poly(LFO_FILTER_POLY, Q[FLT_LFO_MOD]) * lfo + atExpr * 1.6f + slideExpr * 2.2f;
+                        ps.fltLfoS * lfo + atExpr * 1.6f + slideExpr * 2.2f;
     const bool fromEnv1 = Q[ENV_MOD_SRC] == ES_ENV1;
     const float envOct = ps.envS * (fromEnv1 ? pol1 : 1.0f);
 
@@ -1234,7 +1234,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const int src = Q[PWM_SRC];
     const float pwmScale = src == PS_ENV1 ? 1.2f : 1.0f;
     tgt[SM_PWM] = pwmScale * (float)Q[PWM] * (1.0f / 255.0f) * (src == PS_LFO ? 0.5f + 0.5f * lfo : 1.0f);
-    const float trem = AMP_LFO_DEPTH[Q[AMP_LFO_MOD]];
+    const float trem = ps.tremS;
     tgt[SM_LEVEL] = ps.ampS * (1.0f - trem * 0.5f * (1.0f - ps.lfoOut)) * v.vel *
                     uniGain(v.uniCount);
     const float uPan = uniPan(v.uniIdx, v.uniCount) * (float)P[perfParam(UNISON_SPREAD)] * 0.01f;
@@ -1460,7 +1460,7 @@ void Engine::chunk()
     clockChunk();
     for (int p = 0; p < NPART; p++) {
         lfoChunk(p);
-        // CUTOFF, RESO, ENV MOD, HPF, AMP LEVEL and MIX glide for 5 ms, so a jump does not click. resS -1 snaps them.
+        // These knobs glide for 5 ms, so a jump does not click. resS -1 snaps them.
         PartState &ps = parts[p];
         const int16_t *Q = P + p * NPATCH;
         const float cut = 10.625f * poly(CUTOFF_POLY, Q[CUTOFF]), res = (float)Q[RESO] * (1.0f / 255.0f);
@@ -1472,6 +1472,8 @@ void Engine::chunk()
         ps.ampS += ((float)Q[AMP_LEVEL] * (1.0f / 255.0f) - ps.ampS) * k;
         ps.mix1S += (poly(MIX_POLY, 255 - Q[MIX]) - ps.mix1S) * k;
         ps.mix2S += (poly(MIX_POLY, Q[MIX]) - ps.mix2S) * k;
+        ps.fltLfoS += (poly(LFO_FILTER_POLY, Q[FLT_LFO_MOD]) - ps.fltLfoS) * k;
+        ps.tremS += (AMP_LFO_DEPTH[Q[AMP_LFO_MOD]] - ps.tremS) * k;
         std::memset(partOutL[p], 0, sizeof partOutL[p]);
         std::memset(partOutR[p], 0, sizeof partOutR[p]);
     }

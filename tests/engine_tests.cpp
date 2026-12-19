@@ -1018,9 +1018,12 @@ int main(int argc, char **argv)
     // AM08-011: a CUTOFF or RESO jump does not click.
     {
         // The largest second difference after the jump, over the larger of the steady values before and after.
-        auto jumpRatio = [SR](int param, int from, int to, int cutoff) {
-            Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_SINE}, {OSC2_WAVE, W2_SINE}, {MIX, 0}, {ENV2_A, 0}, {ENV2_S, 255},
-                                              {CUTOFF, cutoff}, {KEY_FOLLOW, 0}, {param, from}}));
+        auto jumpRatio = [SR](int param, int from, int to, int cutoff, std::initializer_list<std::pair<int, int>> lfo = {}) {
+            Program p = testPatch({{OSC1_WAVE, W1_SINE}, {OSC2_WAVE, W2_SINE}, {MIX, 0}, {ENV2_A, 0}, {ENV2_S, 255},
+                                   {CUTOFF, cutoff}, {KEY_FOLLOW, 0}, {param, from}});
+            for (auto &x : lfo)
+                p.p[x.first] = (int16_t)x.second;
+            Engine &e = *fresh(SR, p);
             e.setParam(perfParam(CHORUS), CH_OFF);
             e.noteOn(57, 127);
             const int n = 44096;
@@ -1045,14 +1048,18 @@ int main(int argc, char **argv)
               envMod, hpf);
         const float amp = jumpRatio(AMP_LEVEL, 255, 0, 255), mix = jumpRatio(MIX, 0, 255, 255);
         CHECK(amp < 4.0f && mix < 4.0f, "AMP LEVEL 255 to 0 jump %.1fx, MIX 0 to 255 jump %.1fx", amp, mix);
+        // At the change, a sine LFO at RATE 122 is at its peak and at RATE 109 at its trough.
+        const float fltLfo = jumpRatio(FLT_LFO_MOD, 0, 255, 120, {{LFO_WAVE, LW_SINE}, {LFO_RATE, 122}, {LFO_DELAY, 0}}),
+                    ampLfo = jumpRatio(AMP_LFO_MOD, 0, 3, 255, {{LFO_WAVE, LW_SINE}, {LFO_RATE, 109}, {LFO_DELAY, 0}});
+        CHECK(fltLfo < 4.0f && ampLfo < 4.0f, "VCF LFO MOD jump %.1fx, VCA LFO MOD jump %.1fx", fltLfo, ampLfo);
     }
 
     // AM08-012: a patch or filter knob change with nothing sounding does not glide into the next note.
     {
-        const Program a = testPatch({{CUTOFF, 30}, {RESO, 0}, {ENV_MOD, 0}, {HPF, 0}, {AMP_LEVEL, 255}, {MIX, 0}, {ENV2_A, 0},
-                                     {ENV2_S, 255}});
+        const Program a = testPatch({{CUTOFF, 30}, {RESO, 0}, {ENV_MOD, 0}, {HPF, 0}, {AMP_LEVEL, 255}, {MIX, 0},
+                                     {FLT_LFO_MOD, 0}, {AMP_LFO_MOD, 0}, {ENV2_A, 0}, {ENV2_S, 255}});
         const Program b = testPatch({{CUTOFF, 220}, {RESO, 220}, {ENV_MOD, 200}, {HPF, 120}, {AMP_LEVEL, 160}, {MIX, 200},
-                                     {ENV2_A, 0}, {ENV2_S, 255}});
+                                     {FLT_LFO_MOD, 180}, {AMP_LFO_MOD, 2}, {ENV2_A, 0}, {ENV2_S, 255}});
         const int lead = 4096, n = 4410;
         std::vector<float> L((size_t)lead), R((size_t)lead), refL((size_t)n), outL((size_t)n), outR((size_t)n);
         static Engine ref;
@@ -1068,7 +1075,7 @@ int main(int argc, char **argv)
             e.render(L.data(), R.data(), lead);
             for (int part = 0; part < NPART; part++) {
                 if (byKnob) {
-                    for (int q : {CUTOFF, RESO, ENV_MOD, HPF, AMP_LEVEL, MIX})
+                    for (int q : {CUTOFF, RESO, ENV_MOD, HPF, AMP_LEVEL, MIX, FLT_LFO_MOD, AMP_LFO_MOD})
                         e.setParam(partParam(part, q), b.p[q]);
                 } else {
                     e.setPatch(part, b);
