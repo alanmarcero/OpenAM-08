@@ -225,7 +225,7 @@ void Engine::prepare(double sampleRate)
     std::memset(keyVel, 0, sizeof keyVel);
     std::fill(holdKeys, holdKeys + 128, false);
     for (auto &ps : parts) {
-        ps.lfoPh = ps.lfoHeld = ps.lfoOut = ps.lfoFade = 0.0f;
+        ps.lfoPh = ps.lfoHeld = ps.lfoOut = ps.lfoFade = ps.noisePh = ps.noise = 0.0f;
         ps.nHeld = 0;
         ps.rotate = 0;
     }
@@ -1143,7 +1143,15 @@ void Engine::lfoChunk(int part)
     case LW_SAW: y = 1.0f - 2.0f * ph; break;
     case LW_SQUARE: y = ph < 0.5f ? 1.0f : -1.0f; break;
     case LW_RANDOM: y = ps.lfoHeld; break;
-    case LW_NOISE: y = rndF(rnd); break;
+    case LW_NOISE:
+        // A new value 2756.25 times a second (every 16 samples at 44.1 kHz), at any sample rate.
+        ps.noisePh += dt * (44100.0f / CH);
+        if (ps.noisePh >= 1.0f) {
+            ps.noisePh -= std::floor(ps.noisePh);
+            ps.noise = rndF(rnd);
+        }
+        y = ps.noise;
+        break;
     default: y = sinTurn(ph);
     }
     // DELAY TIME: the JP-08's fade-in, flat at zero, then steep.
