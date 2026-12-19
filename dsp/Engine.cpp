@@ -264,8 +264,8 @@ void Engine::setPatch(int part, const Program &p)
     const bool assign = p.p[ASSIGN] != P[partParam(part, ASSIGN)];
     for (int i = 0; i < NPATCH; i++)
         P[partParam(part, i)] = (int16_t)clampf((float)p.p[i], (float)PATCH_PARAMS[i].lo, (float)PATCH_PARAMS[i].hi);
-    if (voicesSounding() == 0)
-        parts[part].resS = -1.0f;                    // nothing sounds, so the next chunk snaps the smoothed knobs
+    if (partSilent(part))
+        parts[part].resS = -1.0f;                    // the part is silent, so the next chunk snaps the smoothed knobs
     if (assign)
         allOff();
 }
@@ -279,8 +279,8 @@ void Engine::setParam(int p, int v)
     if (P[p] == old)
         return;
     const int knob = p % NPATCH;
-    if (p < NPARTPATCH && (knob == CUTOFF || knob == RESO || knob == ENV_MOD || knob == HPF) && voicesSounding() == 0)
-        parts[p / NPATCH].resS = -1.0f;              // nothing sounds, so the knob snaps instead of gliding
+    if (p < NPARTPATCH && (knob == CUTOFF || knob == RESO || knob == ENV_MOD || knob == HPF) && partSilent(p / NPATCH))
+        parts[p / NPATCH].resS = -1.0f;              // the part is silent, so the knob snaps instead of gliding
     // These parameters change where keys go: release every key so none sticks.
     const int q = p - NPARTPATCH;
     if (p == partParam(UPPER, ASSIGN) || p == partParam(LOWER, ASSIGN) || q == KEY_MODE || q == SPLIT_POINT ||
@@ -1542,5 +1542,10 @@ void Engine::renderMulti(float *L, float *R, float *upL, float *upR, float *loL,
 int Engine::voicesSounding() const
 {
     return (int)std::count_if(V, V + VOICE_POOL, [](const Voice &v) { return v.key >= 0 && v.st2 != ES_IDLE; });
+}
+
+bool Engine::partSilent(int part) const
+{
+    return std::none_of(V, V + VOICE_POOL, [part](const Voice &v) { return v.part == part && v.key >= 0 && v.st2 != ES_IDLE; });
 }
 } // namespace am

@@ -1080,6 +1080,29 @@ int main(int argc, char **argv)
         const float byPatch = maxDiff(false), byKnob = maxDiff(true);
         CHECK(byPatch < 1e-6f && byKnob < 1e-6f, "a new note differs from a fresh engine's by %.4f after setPatch, %.4f after setParam",
               byPatch, byKnob);
+
+        // SPLIT: a held LOWER note does not stop the snap on UPPER.
+        std::vector<float> upL((size_t)n), upR((size_t)n), loL((size_t)n), loR((size_t)n), refUp((size_t)n);
+        auto splitRun = [&](Engine &e, bool change, float *up) {
+            e.setParam(perfParam(KEY_MODE), KM_SPLIT);
+            e.setParam(perfParam(SPLIT_POINT), 60);
+            e.noteOn(36, 127);
+            e.render(L.data(), R.data(), lead);
+            if (change)
+                e.setPatch(UPPER, b);
+            e.noteOn(72, 127);
+            e.renderMulti(outL.data(), outR.data(), up, upR.data(), loL.data(), loR.data(), n);
+        };
+        ref = Engine();
+        ref.prepare(SR);
+        ref.setPatch(UPPER, b);
+        ref.setPatch(LOWER, a);
+        splitRun(ref, false, refUp.data());
+        splitRun(*fresh(SR, a), true, upL.data());
+        float split = 0.0f;
+        for (int i = 0; i < n; i++)
+            split = std::max(split, std::fabs(upL[(size_t)i] - refUp[(size_t)i]));
+        CHECK(split < 1e-6f, "SPLIT: a new UPPER note differs from a fresh engine's by %.4f", split);
     }
 
     if (fails == 0)

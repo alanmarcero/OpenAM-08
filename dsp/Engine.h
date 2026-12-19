@@ -203,6 +203,7 @@ private:
     void seqTick(double x);
     void clockChunk();
     void lfoChunk(int part);
+    bool partSilent(int part) const;                 // no voice of the part sounds
     void chunk();
     void voiceChunk(Voice &v, float *outL, float *outR);
 };
