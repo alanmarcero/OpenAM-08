@@ -966,6 +966,25 @@ int main(int argc, char **argv)
               level, feedback);
     }
 
+    // AM08-009: a CE-1 INTENSITY change does not jump the chorus delay taps.
+    {
+        Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_SINE}, {MIX, 0}, {ENV2_A, 0}, {ENV2_S, 255}}));
+        e.setParam(perfParam(CHORUS), CH_CE1);
+        e.setParam(perfParam(CE1_INTENSITY), 0);
+        e.noteOn(57, 127);
+        const int n = 64000;
+        std::vector<float> L((size_t)n), R((size_t)n);
+        e.render(L.data(), R.data(), n);
+        float before = 0.0f, after = 0.0f;
+        for (int i = n - 8000; i < n; i++)
+            before = std::max(before, std::fabs(L[(size_t)i] - 2.0f * L[(size_t)i - 1] + L[(size_t)i - 2]));
+        e.setParam(perfParam(CE1_INTENSITY), 127);
+        e.render(L.data(), R.data(), (int)SR);
+        for (int i = 2; i < (int)SR; i++)
+            after = std::max(after, std::fabs(L[(size_t)i] - 2.0f * L[(size_t)i - 1] + L[(size_t)i - 2]));
+        CHECK(after / before < 2.0f, "CE-1 INTENSITY 0 to 127 steps the output %.1fx (was 88.7x)", after / before);
+    }
+
     if (fails == 0)
         std::printf("all engine tests passed\n");
     return fails == 0 ? 0 : 1;
