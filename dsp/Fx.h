@@ -79,6 +79,7 @@ public:
         toneA = toneB = BbdTone();
         ph = 0.0f;
         wet = 0.0f;
+        depthNow = -1.0f;
         shown = CH_OFF;
     }
     // inL/inR: the stereo voice mix. intensity: the CE-1's, 0..1.
@@ -108,21 +109,24 @@ public:
             depth = 0.4e-3f + 2.6e-3f * intensity;
         }
         const float inc = rate / sr, k = (shown == CH_CE1) ? kCe1 : kJuno;
+        if (depthNow < 0.0f)
+            depthNow = depth;
         for (int i = 0; i < n; i++) {
             wet += ((on ? 1.0f : 0.0f) - wet) * fade;
+            depthNow += (depth - depthNow) * fade;   // a new INTENSITY glides, so the taps do not jump
             ph += inc;
             if (ph >= 1.0f)
                 ph -= 1.0f;
             const float tri = 1.0f - 4.0f * std::fabs(ph - 0.5f);   // -1..1
             lineA.push(shown == CH_CE1 ? 0.5f * (inL[i] + inR[i]) : inL[i]);
             lineB.push(inR[i]);
-            const float a = toneA.run(lineA.read((mid + depth * tri) * sr), k);
+            const float a = toneA.run(lineA.read((mid + depthNow * tri) * sr), k);
             if (shown == CH_CE1) {
                 L[i] = 0.8f * (inL[i] + wet * a);
                 R[i] = 0.8f * (inR[i] - wet * a);
                 continue;
             }
-            const float b = toneB.run(lineB.read((mid - depth * tri) * sr), k);
+            const float b = toneB.run(lineB.read((mid - depthNow * tri) * sr), k);
             L[i] = 0.8f * (inL[i] + wet * a);
             R[i] = 0.8f * (inR[i] + wet * b);
         }
@@ -141,7 +145,7 @@ public:
 private:
     DLine lineA, lineB;
     BbdTone toneA, toneB;
-    float sr = 44100.0f, ph = 0.0f, wet = 0.0f;
+    float sr = 44100.0f, ph = 0.0f, wet = 0.0f, depthNow = -1.0f;
     float fade = 1.0f - 0.998112f, kJuno = 0.6565f, kCe1 = 0.5233f;
     int shown = CH_OFF;
 };
