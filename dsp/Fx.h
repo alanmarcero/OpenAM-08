@@ -162,7 +162,7 @@ public:
     {
         line.clear();
         tone = 0.0f;
-        timeNow = -1.0f;
+        timeNow = fbNow = -1.0f;
         tailSamples = 0;
     }
     bool hasTail() const { return tailSamples > 0; }
@@ -174,12 +174,15 @@ public:
             timeNow = target;
         const float lv = hasSend ? (float)(level * level) / 225.0f : 0.0f;
         const float fb = 0.85f * (float)feedback / 15.0f;
+        if (fbNow < 0.0f)
+            fbNow = fb;
         bool active = false;
         for (int i = 0; i < n; i++) {
             timeNow += (target - timeNow) * glide;   // a new TIME glides, so the pitch bends instead of a click
+            fbNow += (fb - fbNow) * glide;
             const float echo = line.read(timeNow);
             tone += toneK * (echo - tone);
-            const float in = (hasSend ? x[i] * lv : 0.0f) + tone * fb;
+            const float in = (hasSend ? x[i] * lv : 0.0f) + tone * fbNow;
             line.push(in);
             L[i] += echo;
             R[i] += echo;
@@ -199,7 +202,7 @@ public:
 
 private:
     DLine line;
-    float sr = 44100.0f, tone = 0.0f, timeNow = -1.0f;
+    float sr = 44100.0f, tone = 0.0f, timeNow = -1.0f, fbNow = -1.0f;
     float glide = 1.0f - 0.9995466f, toneK = 0.5747f;
     int tailSamples = 0;
 };
