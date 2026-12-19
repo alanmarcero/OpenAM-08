@@ -1118,12 +1118,12 @@ int main(int argc, char **argv)
         CHECK(split < 1e-6f, "SPLIT: a new UPPER note differs from a fresh engine's by %.4f", split);
     }
 
-    // AM08-013: the master gain glides the same way at any host block size, with no step.
+    // AM08-013: the master gain glides the same way at any host block size, with no step, and lands in 5 ms.
     {
         const int change = 511 * 4096, n = change + 4410;   // a block starts here at every size below
         auto gains = [n, SR](int block) {
             Glide g;
-            g.prepare(SR, 0.01f);
+            g.prepare(SR, 0.005f);
             std::vector<float> out((size_t)n);
             for (int i = 0; i < n; i += block) {
                 const float target = i < change ? 0.25f : 1.0f;
@@ -1139,8 +1139,10 @@ int main(int argc, char **argv)
         bool same = true;
         for (int block : {7, 64, 511, 4096})
             same = same && gains(block) == one;
-        CHECK(same && maxStep < 0.002f, "master gain: %s at every block size, largest step %.4f (was 0.75)",
+        CHECK(same && maxStep < 0.004f, "master gain: %s at every block size, largest step %.4f (was 0.75)",
               same ? "the same" : "not the same", maxStep);
+        const float landed = one[(size_t)change + (size_t)std::ceil(0.005f * SR)];
+        CHECK(landed == 1.0f, "master gain: %.6f 5 ms after the change (must be exactly 1)", landed);
     }
 
     // AM08-014: a QUALITY switch does not glitch a held note.
