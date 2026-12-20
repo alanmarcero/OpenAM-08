@@ -58,6 +58,48 @@ int main(int argc, char **argv)
         check(proc.programName(am::UPPER) == proc.getProgramName(prog), "the state brings the patch back");
     }
     {
+        int badPatches = 0;
+        for (int p = 0; p < am::NFACTORY; ++p) {
+            proc.command(Am08Processor::C_PANIC);
+            proc.setValue(am::perfParam(am::KEY_MODE), am::KM_WHOLE);
+            proc.setCurrentProgram(p);
+            block({});
+            const bool poly = am::FACTORY[p].p[am::ASSIGN] <= am::AS_POLY2;
+            const std::vector<int> notes = poly ? std::vector<int>{48, 55, 60, 64} : std::vector<int>{45};
+            float peakL = 0.0f, peakR = 0.0f;
+            bool finite = true;
+            for (int b = 0; b < 141; ++b) { // ~1.5 s @ 48 kHz
+                juce::MidiBuffer m;
+                if (b == 0)
+                    for (int n : notes)
+                        m.addEvent(juce::MidiMessage::noteOn(1, n, (juce::uint8)100), 0);
+                buf.clear();
+                proc.processBlock(buf, m);
+                for (int i = 0; i < buf.getNumSamples(); ++i) {
+                    const float l = buf.getSample(0, i);
+                    const float r = buf.getSample(1, i);
+                    if (!std::isfinite(l) || !std::isfinite(r))
+                        finite = false;
+                    peakL = juce::jmax(peakL, std::abs(l));
+                    peakR = juce::jmax(peakR, std::abs(r));
+                }
+            }
+            juce::MidiBuffer off;
+            for (int n : notes)
+                off.addEvent(juce::MidiMessage::noteOff(1, n), 0);
+            block(off);
+            if (!finite || peakL < 0.002f || peakR < 0.002f || peakL >= 1.6f || peakR >= 1.6f) {
+                std::printf("    patch %d (%s): finite=%d peakL=%.4f peakR=%.4f\n",
+                            p + 1, am::FACTORY[p].name, finite ? 1 : 0, peakL, peakR);
+                ++badPatches;
+            }
+        }
+        proc.command(Am08Processor::C_PANIC);
+        block({});
+        proc.setCurrentProgram(prog);
+        check(badPatches == 0, "all 64 factory patches sound finite and audible through processBlock");
+    }
+    {
         // A host bypass drops MIDI. A note-off or pedal-up sent then must not leave a note sounding.
         const int sus = am::partParam(am::UPPER, am::ENV2_S), was = proc.value(sus);
         proc.setValue(sus, 255);                 // so a stuck note sounds
