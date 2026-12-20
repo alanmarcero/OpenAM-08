@@ -1192,7 +1192,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
                        (det + (v.drift + v.own) * vintageDriftScale + microCents) * 0.01f +
                        modS * 0.5f * sinTurn(ps.lfoPh);
     const float lfoSemis = poly(LFO_PITCH_POLY, Q[OSC_LFO_MOD]) * 12.0f * lfo;
-    const float pol1 = Q[ENV1_POL] == POL_NORMAL ? 1.0f : -1.0f;
+    const float pol1 = ps.pol1S;
     const float envSemis = poly(ENV_PITCH_POLY, Q[OSC_ENV_MOD]) * 12.0f * pol1;
     const float tuneHz = (float)P[perfParam(MASTER_TUNE)];
     const float tune2 = (float)(Q[OSC2_TUNE] - 128) * (0.6f / 127.5f);
@@ -1478,6 +1478,7 @@ void Engine::chunk()
         ps.fltLfoS += (poly(LFO_FILTER_POLY, Q[FLT_LFO_MOD]) - ps.fltLfoS) * k;
         ps.tremS += (AMP_LFO_DEPTH[Q[AMP_LFO_MOD]] - ps.tremS) * k;
         ps.slopeS += ((Q[SLOPE] == SL_12 ? 1.0f : 0.0f) - ps.slopeS) * k;
+        ps.pol1S += ((Q[ENV1_POL] == POL_NORMAL ? 1.0f : -1.0f) - ps.pol1S) * k;
         std::memset(partOutL[p], 0, sizeof partOutL[p]);
         std::memset(partOutR[p], 0, sizeof partOutR[p]);
     }
