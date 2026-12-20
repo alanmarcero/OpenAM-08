@@ -227,6 +227,34 @@ int main(int argc, char **argv)
                             a.peak, a.rms);
         }
 
+    // All 8 FACTORY_PRESETS slots (slot 6 is populated Dual 38/28; other 7 are PRESET_NONE=64 per JP-08 backup).
+    for (int pi = 0; pi < NPRESET; pi++) {
+        const PatchPreset &pr = FACTORY_PRESETS[pi];
+        CHECK(pr.upper == PRESET_NONE || (pr.upper >= 0 && pr.upper < NFACTORY),
+              "preset %d: invalid upper slot %d", pi + 1, pr.upper);
+        CHECK(pr.lower == PRESET_NONE || (pr.lower >= 0 && pr.lower < NFACTORY),
+              "preset %d: invalid lower slot %d", pi + 1, pr.lower);
+        const int upperSlot = (pr.upper >= 0 && pr.upper < NFACTORY) ? pr.upper : 0;
+        const int lowerSlot = (pr.lower >= 0 && pr.lower < NFACTORY) ? pr.lower : upperSlot;
+        for (float sr : {44100.0f, 48000.0f, 96000.0f}) {
+            Engine &e = *fresh(sr, FACTORY[upperSlot]);
+            e.setPatch(LOWER, FACTORY[lowerSlot]);
+            e.setParam(perfParam(KEY_MODE), pr.keyMode);
+            const std::vector<int> notes = pr.keyMode == KM_SPLIT ? std::vector<int>{48, 72} : std::vector<int>{48, 55, 60, 64};
+            for (int n : notes)
+                e.noteOn(n, 100);
+            const Stats a = play(e, sr, 1.5f);
+            for (int n : notes)
+                e.noteOff(n);
+            const Stats b = play(e, sr, 16.0f);
+            CHECK(!a.nan && !b.nan, "preset %d (%s) @%g: NaN", pi + 1, pr.name, sr);
+            CHECK(a.peak < 1.6f, "preset %d (%s) @%g: peak %.2f", pi + 1, pr.name, sr, a.peak);
+            CHECK(a.rms > 0.002f, "preset %d (%s) @%g: too quiet (rms %.4f)", pi + 1, pr.name, sr, a.rms);
+            CHECK(e.voicesSounding() == 0, "preset %d (%s) @%g: %d voices still sound", pi + 1, pr.name, sr,
+                  e.voicesSounding());
+        }
+    }
+
     {
         const int chord[4] = {48, 55, 60, 64};
         for (int mode : {AS_POLY1, AS_POLY2, AS_SOLO}) {
