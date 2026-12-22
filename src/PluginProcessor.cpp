@@ -107,7 +107,9 @@ Am08Processor::Am08Processor()
     for (int p = 0; p < NPARAM; p++) {
         params[p] = apvts.getParameter(idOf(p));
         raw[p] = apvts.getRawParameterValue(idOf(p));
+        ccEntries_[p] = midiCc.findEntry(raw[p]);
     }
+    ccVolume_ = midiCc.findEntry("volume");
     for (auto &l : lfoNow)
         l.store(0.0f);
     for (const auto &m : JP08_CC)
@@ -150,7 +152,7 @@ Am08Processor::~Am08Processor()
     lastSession.shutdown();
 }
 
-int Am08Processor::value(int p) const { return (int)std::lround(midiCc.valueFor(raw[p])); }
+int Am08Processor::value(int p) const { return (int)std::lround(MidiCcMapping::valueForEntry(ccEntries_[p])); }
 void Am08Processor::setValue(int p, int v)
 {
     auto *q = params[p];
@@ -283,8 +285,11 @@ void Am08Processor::recallPreset(int i)
                 break;
             }
     }
-    if (!midiCc.isLocked(params[perfParam(KEY_MODE)]->paramID))
+    if (!midiCc.isLocked(params[perfParam(KEY_MODE)]->paramID)) {
         setValue(perfParam(KEY_MODE), pr.keyMode);
+        if (pr.keyMode == KM_WHOLE)
+            editPart.store(UPPER, std::memory_order_relaxed);
+    }
 }
 
 void Am08Processor::storePreset(int i)
@@ -1460,8 +1465,8 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
         }
     }
 
-    // Phase 0 fix: read midiCc.valueFor("volume") instead of raw APVTS so mapped Volume CC works!
-    const float vol = midiCc.valueFor("volume");
+    // Read MidiCcMapping::valueForEntry(ccVolume_) instead of raw APVTS so mapped Volume CC works!
+    const float vol = MidiCcMapping::valueForEntry(ccVolume_);
     const float gain = vol * vol * 2.0f * ccVolScale_ * ccExprScale_;
     for (int i = 0; i < n; ++i) {
         const float g = gainGlide_.next(gain);

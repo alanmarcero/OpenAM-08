@@ -12,6 +12,7 @@ using Panel = Am08Panel;
 namespace
 {
 constexpr double SHOW_FOR = 1.6;                       // seconds the LCD shows a touched control
+constexpr int BLOOM_REACH = 32;                        // how far a lamp's glow reaches, in panel units (down to 0.4x)
 constexpr float EAR = 48.0f, LEFT = 88.0f, RIGHT = 1832.0f, CONTROLS = 428.0f;   // the rack ears; the print's edges; row 3's control field
 // Rows 1 and 2 used to start at CONTROLS, beside the C1 and C2 ribbons. They span the print, and their controls grow with it.
 constexpr float FIELD = (RIGHT - LEFT) / (RIGHT - CONTROLS);
@@ -64,6 +65,7 @@ public:
         auto *q = param();
         q->setValueNotifyingHost(q->convertTo0to1((float)juce::jlimit(def().lo, def().hi, v)));
         panel.touch(index());
+        poll();
     }
     float pos() const { return def().hi > def().lo ? (float)(get() - def().lo) / (float)(def().hi - def().lo) : 0.0f; }
     void poll() override
@@ -233,19 +235,26 @@ private:
 class Volume : public juce::Component, public Panel::Live
 {
 public:
-    Volume(Panel &pn, juce::Point<float> centre) : panel(pn), q(pn.proc.apvts.getParameter("volume")), c(centre) { setBounds(knobBounds(c)); }
+    Volume(Panel &pn, juce::Point<float> centre) : panel(pn), q(pn.proc.apvts.getParameter("volume")), c(centre)
+    {
+        setComponentID("volume");
+        setDescription("Master output volume");
+        setBounds(knobBounds(c));
+    }
     void paint(juce::Graphics &g) override
     {
         g.setOrigin(-getPosition());
         drawKnob(g, c);
-        drawKnobPointer(g, c, juce::degreesToRadians(-150.0f + 300.0f * q->getValue()), isMouseButtonDown());
+        const float pos = effectiveNorm();
+        drawKnobPointer(g, c, juce::degreesToRadians(-150.0f + 300.0f * pos), dragging);
     }
     bool hitTest(int x, int y) override { return getPosition().toFloat().translated((float)x, (float)y).getDistanceFrom(c) < dim::knob * 0.5f; }
     void poll() override
     {
-        if (std::abs(q->getValue() - shown) < 1e-5f)
+        const float pos = effectiveNorm();
+        if (std::abs(pos - shown) < 1e-5f)
             return;
-        shown = q->getValue();
+        shown = pos;
         repaint();
     }
     void mouseDown(const juce::MouseEvent &e) override
@@ -255,32 +264,57 @@ public:
             return;
         }
         start = q->getValue();
+        dragging = true;
+        gestureOpen = true;
         q->beginChangeGesture();
         repaint();
     }
     void mouseDrag(const juce::MouseEvent &e) override
     {
-        if (!isMenuTrigger(e))
-            q->setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, start - (float)e.getDistanceFromDragStartY() / 220.0f));
+        if (!dragging || isMenuTrigger(e))
+            return;
+        q->setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, start - (float)e.getDistanceFromDragStartY() / 220.0f));
+        poll();
     }
-    void mouseUp(const juce::MouseEvent &e) override
+    void mouseUp(const juce::MouseEvent &) override
     {
-        if (!isMenuTrigger(e))
+        dragging = false;
+        if (gestureOpen) {
+            gestureOpen = false;
             q->endChangeGesture();
+        }
+        repaint();
+    }
+    void mouseDoubleClick(const juce::MouseEvent &e) override
+    {
+        if (isMenuTrigger(e))
+            return;
+        dragging = false;
+        if (!gestureOpen)
+            q->beginChangeGesture();
+        q->setValueNotifyingHost(q->getDefaultValue());
+        gestureOpen = false;
+        q->endChangeGesture();
+        poll();
         repaint();
     }
     void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override
     {
+        if (!panel.proc.extendedSettings().scrollWheelEnabled || dragging)
+            return;
         q->beginChangeGesture();
         q->setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, q->getValue() + w.deltaY * 0.05f));
         q->endChangeGesture();
+        poll();
     }
 
 private:
+    float effectiveNorm() const noexcept { return q->convertTo0to1(panel.proc.midiCc.valueFor(q->paramID)); }
     Panel &panel;
     juce::RangedAudioParameter *q;
     juce::Point<float> c;
     float shown = -1.0f, start = 0.0f;
+    bool dragging = false, gestureOpen = false;
 };
 
 // --------------------------------------------------------------------------------- a key ---
@@ -428,6 +462,8 @@ public:
     }
     void mouseWheelMove(const juce::MouseEvent &e, const juce::MouseWheelDetails &w) override
     {
+        if (!panel.proc.extendedSettings().scrollWheelEnabled)
+            return;
         if (isPitch || std::abs(w.deltaY) < 1e-6f)
             return;
         const float step = e.mods.isShiftDown() ? 0.01f : 0.05f;
@@ -704,7 +740,7 @@ public:
         if (std::abs(v - shown) > 0.02f) {
             shown = v;
             if (auto *p = getParentComponent())
-                p->repaint();
+                p->repaint(getBounds().expanded(BLOOM_REACH));
         }
     }
 
@@ -737,9 +773,15 @@ public:
                       col::dotLit, col::dotGhost);
         drawLcdSheen(g, bezel);
     }
-    void mouseDown(const juce::MouseEvent &) override { panel.patchMenu(getScreenBounds()); }
+    void mouseDown(const juce::MouseEvent &e) override
+    {
+        if (!isMenuTrigger(e))
+            panel.patchMenu(getScreenBounds());
+    }
     void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override
     {
+        if (!panel.proc.extendedSettings().scrollWheelEnabled)
+            return;
         if (w.deltaY != 0.0f)
             panel.stepPatch(w.deltaY > 0 ? -1 : 1);
     }
@@ -754,28 +796,28 @@ const int LFO_ICONS[NLFOWAVE] = {IC_SINE, IC_TRI, IC_RSAW, IC_SQUARE, -1, IC_NOI
 const int VCO1_ICONS[NOSC1WAVE] = {IC_SINE, IC_TRI, IC_SAW, IC_PULSE, IC_SQUARE, IC_NOISE};
 const int VCO2_ICONS[NOSC2WAVE] = {IC_SINE, IC_SAW, IC_PULSE, IC_SINE, IC_SAW, IC_PULSE};
 
-void blurAxis(juce::Image &src, juce::Image &dst, int radius, bool horizontal)
+// A box blur along one axis, inside area only (its edges clamp).
+void blurAxis(juce::Image &src, juce::Image &dst, int radius, bool horizontal, juce::Rectangle<int> area)
 {
-    const int w = src.getWidth();
-    const int h = src.getHeight();
+    const int x0 = area.getX(), x1 = area.getRight() - 1, y0 = area.getY(), y1 = area.getBottom() - 1;
     const int win = radius * 2 + 1;
     juce::Image::BitmapData srcData(src, juce::Image::BitmapData::readOnly);
-    juce::Image::BitmapData dstData(dst, juce::Image::BitmapData::writeOnly);
+    juce::Image::BitmapData dstData(dst, juce::Image::BitmapData::readWrite);
     if (horizontal) {
-        for (int y = 0; y < h; ++y) {
+        for (int y = y0; y <= y1; ++y) {
             const auto *row = reinterpret_cast<const juce::PixelARGB *>(srcData.getLinePointer(y));
             auto *out = reinterpret_cast<juce::PixelARGB *>(dstData.getLinePointer(y));
             int accR = 0, accG = 0, accB = 0;
             for (int i = -radius; i <= radius; ++i) {
-                const auto &px = row[std::clamp(i, 0, w - 1)];
+                const auto &px = row[std::clamp(x0 + i, x0, x1)];
                 accR += px.getRed();
                 accG += px.getGreen();
                 accB += px.getBlue();
             }
-            for (int x = 0; x < w; ++x) {
+            for (int x = x0; x <= x1; ++x) {
                 out[x].setARGB(255, (juce::uint8)((accR + win / 2) / win), (juce::uint8)((accG + win / 2) / win), (juce::uint8)((accB + win / 2) / win));
-                const auto &removePx = row[std::clamp(x - radius, 0, w - 1)];
-                const auto &addPx = row[std::clamp(x + radius + 1, 0, w - 1)];
+                const auto &removePx = row[std::clamp(x - radius, x0, x1)];
+                const auto &addPx = row[std::clamp(x + radius + 1, x0, x1)];
                 accR += addPx.getRed() - removePx.getRed();
                 accG += addPx.getGreen() - removePx.getGreen();
                 accB += addPx.getBlue() - removePx.getBlue();
@@ -783,19 +825,19 @@ void blurAxis(juce::Image &src, juce::Image &dst, int radius, bool horizontal)
         }
         return;
     }
-    for (int x = 0; x < w; ++x) {
+    for (int x = x0; x <= x1; ++x) {
         int accR = 0, accG = 0, accB = 0;
         for (int i = -radius; i <= radius; ++i) {
-            const auto *row = reinterpret_cast<const juce::PixelARGB *>(srcData.getLinePointer(std::clamp(i, 0, h - 1)));
+            const auto *row = reinterpret_cast<const juce::PixelARGB *>(srcData.getLinePointer(std::clamp(y0 + i, y0, y1)));
             accR += row[x].getRed();
             accG += row[x].getGreen();
             accB += row[x].getBlue();
         }
-        for (int y = 0; y < h; ++y) {
+        for (int y = y0; y <= y1; ++y) {
             auto *out = reinterpret_cast<juce::PixelARGB *>(dstData.getLinePointer(y));
             out[x].setARGB(255, (juce::uint8)((accR + win / 2) / win), (juce::uint8)((accG + win / 2) / win), (juce::uint8)((accB + win / 2) / win));
-            const auto *removeRow = reinterpret_cast<const juce::PixelARGB *>(srcData.getLinePointer(std::clamp(y - radius, 0, h - 1)));
-            const auto *addRow = reinterpret_cast<const juce::PixelARGB *>(srcData.getLinePointer(std::clamp(y + radius + 1, 0, h - 1)));
+            const auto *removeRow = reinterpret_cast<const juce::PixelARGB *>(srcData.getLinePointer(std::clamp(y - radius, y0, y1)));
+            const auto *addRow = reinterpret_cast<const juce::PixelARGB *>(srcData.getLinePointer(std::clamp(y + radius + 1, y0, y1)));
             accR += addRow[x].getRed() - removeRow[x].getRed();
             accG += addRow[x].getGreen() - removeRow[x].getGreen();
             accB += addRow[x].getBlue() - removeRow[x].getBlue();
@@ -803,12 +845,12 @@ void blurAxis(juce::Image &src, juce::Image &dst, int radius, bool horizontal)
     }
 }
 
-void compositeBloom(juce::Image &frame, const juce::Image &bloom, float gain)
+void compositeBloom(juce::Image &frame, const juce::Image &bloom, float gain, juce::Rectangle<int> area)
 {
     const int fw = frame.getWidth(), fh = frame.getHeight(), bw = bloom.getWidth(), bh = bloom.getHeight();
     juce::Image::BitmapData frameData(frame, juce::Image::BitmapData::readWrite);
     juce::Image::BitmapData bloomData(bloom, juce::Image::BitmapData::readOnly);
-    for (int y = 0; y < fh; ++y) {
+    for (int y = area.getY(); y < area.getBottom(); ++y) {
         auto *frameRow = reinterpret_cast<juce::PixelARGB *>(frameData.getLinePointer(y));
         const float sy = (float(y) + 0.5f) * float(bh) / float(fh) - 0.5f;
         const int y0 = std::clamp((int)std::floor(sy), 0, bh - 1);
@@ -816,7 +858,7 @@ void compositeBloom(juce::Image &frame, const juce::Image &bloom, float gain)
         const float fy = std::clamp(sy - std::floor(sy), 0.0f, 1.0f);
         const auto *row0 = reinterpret_cast<const juce::PixelARGB *>(bloomData.getLinePointer(y0));
         const auto *row1 = reinterpret_cast<const juce::PixelARGB *>(bloomData.getLinePointer(y1));
-        for (int x = 0; x < fw; ++x) {
+        for (int x = area.getX(); x < area.getRight(); ++x) {
             const float sx = (float(x) + 0.5f) * float(bw) / float(fw) - 0.5f;
             const int x0 = std::clamp((int)std::floor(sx), 0, bw - 1);
             const int x1 = std::min(x0 + 1, bw - 1);
@@ -834,23 +876,34 @@ void compositeBloom(juce::Image &frame, const juce::Image &bloom, float gain)
     }
 }
 
+juce::Rectangle<int> panelAreaIn(const juce::Image &img, juce::Rectangle<int> area)
+{
+    const auto s = juce::AffineTransform::scale((float)img.getWidth() / (float)Am08Panel::W, (float)img.getHeight() / (float)Am08Panel::H);
+    return area.toFloat().transformedBy(s).getSmallestIntegerContainer().expanded(1).getIntersection(img.getBounds());
+}
+
 // Two short passes, lamps only. Panel paint stays matte: the orange caps and silkscreen are not emitters.
-void addEmissiveBloom(juce::Image &frame, juce::Image &bloomSrc, juce::Image &bloomTmp, const juce::Component &panel)
+// Only area (panel units: the part being painted) is bloomed, from the lamps within BLOOM_REACH of it.
+void addEmissiveBloom(juce::Image &frame, juce::Image &bloomSrc, juce::Image &bloomTmp, const juce::Component &panel, juce::Rectangle<int> area)
 {
     const int bw = std::max(1, frame.getWidth() / 2), bh = std::max(1, frame.getHeight() / 2);
     if (bloomSrc.getWidth() != bw || bloomSrc.getHeight() != bh) {
         bloomSrc = juce::Image(juce::Image::ARGB, bw, bh, true);
         bloomTmp = juce::Image(juce::Image::ARGB, bw, bh, true);
     }
+    const auto bloomArea = panelAreaIn(bloomSrc, area.expanded(BLOOM_REACH)), frameArea = panelAreaIn(frame, area);
+    if (bloomArea.isEmpty() || frameArea.isEmpty())
+        return;
     const struct Pass { int radius; float gain; } passes[] = {{2, 0.28f}, {1, 0.62f}};
     for (const auto &pass : passes) {
-        bloomSrc.clear(bloomSrc.getBounds(), juce::Colours::black);
+        bloomSrc.clear(bloomArea, juce::Colours::black);
         {
             juce::Graphics emitters(bloomSrc);
+            emitters.reduceClipRegion(bloomArea);
             emitters.addTransform(juce::AffineTransform::scale((float)bw / (float)Am08Panel::W, (float)bh / (float)Am08Panel::H));
             for (int i = 0; i < panel.getNumChildComponents(); ++i) {
                 auto *c = panel.getChildComponent(i);
-                if (c == nullptr || !c->isVisible())
+                if (c == nullptr || !c->isVisible() || !c->getBounds().intersects(area.expanded(BLOOM_REACH)))
                     continue;
                 auto *lamp = dynamic_cast<EmissivePainter *>(c);
                 if (lamp == nullptr)
@@ -860,11 +913,11 @@ void addEmissiveBloom(juce::Image &frame, juce::Image &bloomSrc, juce::Image &bl
                 lamp->paintEmissive(emitters);
             }
         }
-        blurAxis(bloomSrc, bloomTmp, pass.radius, true);
-        blurAxis(bloomTmp, bloomSrc, pass.radius, false);
-        blurAxis(bloomSrc, bloomTmp, pass.radius, true);
-        blurAxis(bloomTmp, bloomSrc, pass.radius, false);
-        compositeBloom(frame, bloomSrc, pass.gain);
+        blurAxis(bloomSrc, bloomTmp, pass.radius, true, bloomArea);
+        blurAxis(bloomTmp, bloomSrc, pass.radius, false, bloomArea);
+        blurAxis(bloomSrc, bloomTmp, pass.radius, true, bloomArea);
+        blurAxis(bloomTmp, bloomSrc, pass.radius, false, bloomArea);
+        compositeBloom(frame, bloomSrc, pass.gain, frameArea);
     }
 }
 } // namespace
@@ -1698,12 +1751,15 @@ void Panel::paint(juce::Graphics &g)
     }
     if (litFrame_.getWidth() != background.getWidth() || litFrame_.getHeight() != background.getHeight())
         litFrame_ = juce::Image(juce::Image::ARGB, background.getWidth(), background.getHeight(), false);
+    const auto area = g.getClipBounds();
     {
         juce::Graphics frame(litFrame_);
+        frame.reduceClipRegion(panelAreaIn(litFrame_, area));
         frame.drawImageAt(background, 0, 0);
     }
-    addEmissiveBloom(litFrame_, bloomSrc_, bloomTmp_, *this);
-    g.drawImage(litFrame_, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
+    addEmissiveBloom(litFrame_, bloomSrc_, bloomTmp_, *this, area);
+    const int srcH = juce::jlimit(1, litFrame_.getHeight(), (int)std::lround((float)visiblePanelHeight() * backgroundScale));
+    g.drawImage(litFrame_, 0, 0, getWidth(), getHeight(), 0, 0, litFrame_.getWidth(), srcH);
 }
 
 void Panel::timerCallback()
@@ -1732,7 +1788,7 @@ void Panel::timerCallback()
     if (l0 != shownLines[0] || l1 != shownLines[1]) {
         shownLines[0] = l0;
         shownLines[1] = l1;
-        repaint();
+        repaint(lcd->getBounds().expanded(BLOOM_REACH));
     }
 }
 
@@ -1943,7 +1999,7 @@ void Am08Editor::updateHoverInfo()
             const auto fmt = p->getText(p->convertTo0to1(val), 48);
             const int cc = proc.midiCc.assignment(id);
             const bool locked = proc.midiCc.isLocked(id);
-            hoverBar_.setInfo(p->getName(64), fmt, cc, locked, false, c->getDescription());
+            hoverBar_.setInfo(p->getName(64), fmt, cc, locked, proc.midiCc.isLearning(id), c->getDescription());
             return;
         }
     }
