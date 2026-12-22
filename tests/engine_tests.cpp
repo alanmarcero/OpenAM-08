@@ -1185,7 +1185,7 @@ int main(int argc, char **argv)
     // AM08-013: the master gain glides the same way at any host block size, with no step, and lands in 5 ms.
     {
         const int change = 511 * 4096, n = change + 4410;   // a block starts here at every size below
-        auto gains = [n, SR](int block) {
+        auto gains = [change, n, SR](int block) {
             Glide g;
             g.prepare(SR, 0.005f);
             std::vector<float> out((size_t)n);
