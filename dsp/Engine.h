@@ -8,6 +8,7 @@
  * the audio thread. */
 #pragma once
 #include "Dsp.h"
+#include "AnalogUnison.h"
 #include "Fx.h"
 #include "Params.h"
 
@@ -38,6 +39,7 @@ public:
     void setMasterTuneCents(float cents);
     void setTuningCents(const float *cents128);
     void setVintageDriftScale(float scale0To2);
+    void setAnalogUnison(int model, float vintage, float body);
     void setStereoVoiceSpread(float spread01);
     void setPolyphonyLimitOverride(int limit);
     void setVoiceStealMode(int mode);
@@ -84,6 +86,10 @@ private:
         int uniIdx = 0, uniCount = 1;                // position in a UNISON stack (uniCount == 1 otherwise)
         uint32_t groupId = 0;                        // shared by all voices of one poly-unison note
         Osc o1, o2;
+        openam_unison::Body body;
+        openam_unison::Transition transition;
+        float join = 1.0f;
+        uint64_t idleSamples = 0;
         float o2now = 0.0f;                          // VCO-2's last value, for CROSS MOD
         float env1 = 0.0f, env2 = 0.0f;
         uint8_t st1 = ES_IDLE, st2 = ES_IDLE;
@@ -171,6 +177,8 @@ private:
     int curNoteCh = 1;
     float masterTuneCents = 0.0f;
     float tuningCents[128] = {};
+    openam_unison::Settings unison;
+    double analogTime = 0.0;
     float vintageDriftScale = 1.0f;
     float stereoVoiceSpread = 0.0f;
     int polyLimitOverride = 0;
@@ -195,6 +203,7 @@ private:
     void polyUnisonOn(int part, int key, int note, int vel);
     int freeVoice(int part, int note);
     // cont: legato, with no new attack.
+    void assignRoles(int part, int note, int count, int first, const int *indices, bool legato, int (&roles)[MAXV]);
     void startVoice(Voice &v, int part, int key, int note, int vel, int uniIdx, int uniCount, uint32_t groupId, bool cont, bool glide);
     void release(Voice &v);
     void lineOn(int note, int vel);                  // the arpeggiator or sequencer note

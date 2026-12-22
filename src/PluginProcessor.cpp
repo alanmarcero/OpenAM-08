@@ -998,6 +998,12 @@ juce::File Am08Processor::renderPreviewWav()
     constexpr int totalSamples = 44100 * 2;
     am::Engine offline;
     offline.prepare(sr);
+    const auto &rt = extendedSettings_.rt;
+    if (rt.unisonModel) {
+        offline.setAnalogUnison(rt.unisonModel, rt.unisonVintage, rt.unisonBody);
+        offline.setVintageDriftScale(rt.vintageDrift * 2.0f);
+        offline.setStereoVoiceSpread(rt.voiceSpread);
+    }
     offline.setPatch(UPPER, currentProgram(UPPER));
     offline.setPatch(LOWER, currentProgram(LOWER));
     for (int i = NPARTPATCH; i < NPARAM; ++i)
@@ -1299,6 +1305,7 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
     engine.setMasterTuneCents(tun.masterCents);
     engine.setTuningCents(tun.cents.data());
     engine.setVintageDriftScale(audioRt_.vintageDrift * 2.0f);
+    engine.setAnalogUnison(audioRt_.unisonModel, audioRt_.unisonVintage, audioRt_.unisonBody);
     engine.setStereoVoiceSpread(audioRt_.voiceSpread);
     engine.setPolyphonyLimitOverride(audioRt_.polyphonyLimit);
     engine.setVoiceStealMode(audioRt_.voiceStealPriority);
@@ -1633,6 +1640,11 @@ void Am08Processor::setStateInformation(const void *data, int sizeInBytes)
             publishRtSettings();
             publishTuningTable();
             xml->removeChildElement(ext, true);
+        } else {
+            extendedSettings_.rt.unisonModel = 0;
+            extendedSettings_.rt.unisonVintage = 1.0f;
+            extendedSettings_.rt.unisonBody = 1.0f;
+            publishRtSettings();
         }
         if (auto *abEl = xml->getChildByName("OpenAMAbCompare")) {
             abSlots_.fromXml(abEl);

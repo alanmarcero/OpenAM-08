@@ -3,6 +3,7 @@
 // Engine tests, without JUCE.
 //   engine_tests [--levels]   (--levels prints each factory patch's peak and RMS)
 #include "Engine.h"
+#include "UnisonAudio.h"
 #include "Presets.h"
 #include "Prm.h"
 #include <cmath>
@@ -475,6 +476,36 @@ int main(int argc, char **argv)
         }
     }
 
+    {
+        const auto stack = [SR](int model, float body, int mix, bool sync) {
+            auto &engine = *fresh(SR, testPatch({{ASSIGN, AS_UNISON}, {MIX, mix}, {OSC2_TUNE, 139}, {OSC2_SYNC, sync}}));
+            engine.setParam(perfParam(UNISON_VOICES), 8);
+            engine.setAnalogUnison(model, 1.0f, body);
+            engine.noteOn(60, 100);
+            std::vector<float> left(96000), right(96000);
+            engine.render(left.data(), right.data(), 96000);
+            return left;
+        };
+        const auto saw = stack(1, 1, 0, false);
+        const double dip = unison_test::dipDb(saw);
+        CHECK(dip > -7.0 && dip > unison_test::dipDb(stack(0, 1, 0, false)), "analog 08 dip %.2f", dip);
+        CHECK(stack(1, 1, 128, false) == stack(1, 0, 128, false), "balanced VCOs must retain their beating");
+        CHECK(stack(1, 1, 0, true) == stack(1, 0, 0, true), "oscillator sync should bypass Body");
+
+        auto &held = *fresh(SR, testPatch({{ASSIGN, AS_UNISON}, {ENV2_R, 255}}));
+        held.setAnalogUnison(1, 1, 1);
+        held.setParam(perfParam(UNISON_VOICES), 4);
+        held.noteOn(60, 100);
+        play(held, SR, 0.1f);
+        held.setParam(perfParam(UNISON_VOICES), 16);
+        CHECK(!play(held, SR, 0.02f).nan && held.voicesSounding() == 16, "Analog expansion while held");
+        held.setParam(perfParam(UNISON_VOICES), 4);
+        CHECK(!play(held, SR, 0.02f).nan && held.voicesSounding() == 4, "Remove voices independently of release");
+        held.noteOff(60);
+        play(held, SR, 0.05f);
+        CHECK(held.voicesSounding() == 4, "A real note-off still uses the patch release");
+    }
+
     // Variable mono unison (2..24 voices), RMS balance, and live voice-count changes.
     {
         float rms4 = 0.0f, rms24 = 0.0f;
@@ -650,6 +681,11 @@ int main(int argc, char **argv)
         const Stats wide = play(m, SR, 0.4f);
         CHECK(!wide.nan && wide.side > 0.1f * wide.rms, "unison spread 100%% live: side %.4f vs rms %.4f", wide.side,
               wide.rms);
+        m.setAnalogUnison(1, 1, 1);
+        m.setParam(perfParam(UNISON_SPREAD), 0);
+        m.setStereoVoiceSpread(1.0f);
+        const Stats global = play(m, SR, 0.4f);
+        CHECK(!global.nan && global.side > 0.1f * global.rms, "Global spread should widen the Analog stack");
 
         Engine &poly = *fresh(SR, testPatch({{ASSIGN, AS_POLY1}}));
         poly.setParam(perfParam(UNISON_SPREAD), 100);
