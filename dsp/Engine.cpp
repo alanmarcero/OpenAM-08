@@ -1461,7 +1461,11 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
         const int ci = (int)cx;
         const float hz = minf(fexp2(cut[ci] + (cx - (float)ci) * (cut[ci + 1] - cut[ci])), 0.45f * fos);
         const float wc = minf(PI * hz / fos, 1.414f);
-        const float G = std::tan(wc), inv1pG = 1.0f / (1.0f + G), g = G * inv1pG;
+        if (wc != v.lastWc) {
+            v.lastWc = wc;
+            v.lastG = std::tan(wc);
+        }
+        const float G = v.lastG, inv1pG = 1.0f / (1.0f + G), g = G * inv1pG;
         const float g2 = g * g, g3 = g2 * g, g4 = g2 * g2;
         const float k = cur[SM_K], hp = cur[SM_HPF];
         const float invLin = 1.0f / (1.0f + k * g4);

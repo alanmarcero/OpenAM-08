@@ -170,6 +170,8 @@ private:
     juce::File patches;
     juce::RangedAudioParameter *params[am::NPARAM] = {};
     std::atomic<float> *raw[am::NPARAM] = {};
+    const MidiCcMapping::Entry *ccEntries_[am::NPARAM] = {};
+    const MidiCcMapping::Entry *ccVolume_ = nullptr;
     int16_t sent[am::NPARAM] = {};
     int program[am::NPART] = {0, 0};
     am::Glide gainGlide_;

@@ -94,6 +94,7 @@ private:
         float env1 = 0.0f, env2 = 0.0f;
         uint8_t st1 = ES_IDLE, st2 = ES_IDLE;
         float hpLow = 0.0f, f[4] = {}, y4 = 0.0f;    // hpLow: the HPF's low-pass state
+        float lastWc = -1.0f, lastG = 0.0f;
         HalfBand os1, os2;
         float sm[NSM] = {};
         bool smInit = false;
