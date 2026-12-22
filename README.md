@@ -20,7 +20,7 @@ All plugins in this collection are in beta. The Windows build is the main releas
 - In **Extended Settings → Tuning & Voice → Unison Model**, choose **Analog (60% detune)** for a tighter stack or **Analog (full detune)** for the full knob range. At four or more voices, **Unison Vintage** varies the voice circuits and **Unison Body** steadies the fundamental. Body backs off for a close, evenly mixed pair of oscillators. **Classic** is the default for new and existing sessions.
 - Arpeggiator (up, down, up/down, random; 1 to 4 octaves; rate) and 16-step sequencer with 16 patterns (on/off/tied steps, note, velocity, gate time, scale, last step, step order, off steps, shuffle), synced to DAW host tempo or internal TEMPO.
 - Onboard effects: JUNO-106 chorus (I, II, I+II), CE-1 chorus with INTENSITY, and JP-08 delay (LEVEL, TIME, FEEDBACK).
-- Jupiter-8-inspired 61-key onscreen keyboard (C2-C7) with a `BENDER / MOD` spring-return PITCH wheel and a latching MOD wheel, synced with incoming MIDI.
+- 61-key onscreen keyboard (C2-C7) with a `BENDER / MOD` spring-return PITCH wheel and a latching MOD wheel, synced with incoming MIDI.
 - Starts with the JP-08 MIDI CC chart mapped to UPPER (CC 74 VCF CUTOFF, CC 71 RESONANCE, and the full chart), plus right-click or Alt-click on any control for Lock Param, CC Assignment, and Value submenus.
 - Optical bloom on the LEDs and the LCD. The panel paint stays matte.
 
