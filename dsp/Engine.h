@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (FAKE5), AM-08 changes Alan Marcero */
-/* The engine models the Roland JP-08's Jupiter-8 voice with FAKE5's band-limited oscillators and half-bands.
+/* The engine models the JP-08's Jupiter-8 voice with FAKE5's band-limited oscillators and half-bands.
  *
  * In DUAL and SPLIT, each part gets half the voices, as on the JP-08.
  *

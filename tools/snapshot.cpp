@@ -585,6 +585,36 @@ int main(int argc, char **argv)
         std::printf("  left drags on %d faders: %d moved their parameter\n", n, moved);
         check(n == 21 && moved == n, "every fader moves its parameter");
         if (auto *panel = dynamic_cast<Am08Panel *>(ed->getChildComponent(0))) {
+            auto *ak = panel->findChildWithID("unison_analog");
+            check(ak != nullptr && proc.extendedSettings().rt.unisonModel == 1,
+                  "front-panel ANALOG unison button exists and defaults to Analog 60% (model 1)");
+            if (ak != nullptr) {
+                const auto akFace = ak->getBounds().reduced((int)amui::dim::keyGlow);
+                bool anyHitOverlap = false;
+                for (auto *sib : panel->getChildren()) {
+                    if (sib == ak || !sib->isVisible() || !sib->getBounds().intersects(akFace))
+                        continue;
+                    for (int px : {akFace.getX(), akFace.getCentreX(), akFace.getRight() - 1})
+                        for (int py : {akFace.getY(), akFace.getCentreY(), akFace.getBottom() - 1})
+                            if (sib->hitTest(px - sib->getX(), py - sib->getY()))
+                                anyHitOverlap = true;
+                }
+                check(!anyHitOverlap && akFace.getX() >= 88 && akFace.getRight() <= 421,
+                      "front-panel ANALOG unison button fits inside UNISON header without hit-overlap");
+                const auto t = juce::Time::getCurrentTime();
+                const auto akMid = ak->getLocalBounds().getCentre().toFloat();
+                auto clickAk = [&] {
+                    ak->mouseDown(juce::MouseEvent(src, akMid, left, 0.0f, 0, 0, 0, 0, ak, ak, t, akMid, t, 1, false));
+                    ak->mouseUp(juce::MouseEvent(src, akMid, left, 0.0f, 0, 0, 0, 0, ak, ak, t, akMid, t, 1, false));
+                };
+                clickAk();
+                const int m1 = proc.extendedSettings().rt.unisonModel;
+                clickAk();
+                const int m2 = proc.extendedSettings().rt.unisonModel;
+                clickAk();
+                const int m3 = proc.extendedSettings().rt.unisonModel;
+                check(m1 == 2 && m2 == 0 && m3 == 1, "front-panel ANALOG button cycles Analog 60% -> Analog Full -> Classic -> Analog 60%");
+            }
             auto *pw = panel->findChildWithID("wheel:pitch");
             auto *mw = panel->findChildWithID("wheel:mod");
             auto *kb = panel->findChildWithID("keyboard:jp08");

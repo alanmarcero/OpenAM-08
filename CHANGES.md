@@ -8,7 +8,7 @@ The newest first. To release a new version: raise the number in VERSION, put its
 - Guard mono multi-bus audio, fix CC 120 keyboard reset, preserve locked master section and locked params across state restore/paste, fix WAV overwrite and Linux standalone config path, and add CLAP to macOS .pkg.
 
 ## 0.4.0
-- Add Roland Jupiter-8-inspired lower keyboard deck (1920 x 1070) with 61-key onscreen keyboard (C2-C7) and `BENDER / MOD` section featuring illuminated amber light-pipe spring-return PITCH wheel and latching MOD wheel synced with the C1/C2 touch ribbons and incoming MIDI.
+- Add Jupiter-8-inspired lower keyboard deck (1920 x 1070) with 61-key onscreen keyboard (C2-C7) and `BENDER / MOD` section featuring illuminated amber light-pipe spring-return PITCH wheel and latching MOD wheel synced with the C1/C2 touch ribbons and incoming MIDI.
 
 ## 0.3.2
 - Unify parameter locking across every parameter under a single Right/Alt-click `Lock Param` menu item.

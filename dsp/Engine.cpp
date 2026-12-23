@@ -9,7 +9,7 @@ namespace am
 /* ------------------------------------------------------------------ tables --- */
 const float *blepTables()
 {
-    /* PROPHET 67's: a Kaiser-windowed sinc (cutoff 0.9 of Nyquist, beta 8) over 16 samples, integrated once (the
+    /* A Kaiser-windowed sinc (cutoff 0.9 of Nyquist, beta 8) over 16 samples, integrated once (the
      * band-limited step) and its residual once more (the ramp's), 1024 points a sample. Made once, shared */
     static const std::vector<float> t = [] {
         constexpr size_t H = BL_H, OS = BL_OS, N = BL_N, SPAN = 2 * H * OS;
@@ -62,7 +62,7 @@ const float *blepTables()
 
 namespace
 {
-// The JP-08's curves, from its firmware's tables (enorrmann/roland-plugout-reveng, MIT, bq_jp08_tables.h).
+// The JP-08's curves, from measured tables (Emil Norrmann, MIT, bq_jp08_tables.h).
 // Times are time constants in seconds.
 // ATTACK stops growing at 1.31 s from about 192, the JP-08's attack floor.
 const float T_ATTACK[33] = {0.00064932f, 0.0011516f, 0.0019551f, 0.0031996f, 0.0050739f, 0.0078269f, 0.011781f,

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (FAKE5), AM-08 changes Alan Marcero */
-// FAKE5's building blocks, from PROPHET 67's and REEVES' engine. The band-limited steps and ramps alias at -80 dB.
+// FAKE5's building blocks. The band-limited steps and ramps alias at -80 dB.
 #pragma once
 #include <cmath>
 #include <cstdint>

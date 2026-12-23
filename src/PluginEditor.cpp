@@ -402,7 +402,7 @@ struct EmissivePainter {
     virtual ~EmissivePainter() = default;
 };
 
-// Jupiter-8 inspired Roland pitch-bend (spring-return) and modulation wheels.
+// Jupiter-8 inspired pitch-bend (spring-return) and modulation wheels.
 class Jp08Wheel : public juce::Component, public Panel::Live
 {
 public:
@@ -500,7 +500,7 @@ private:
     float value = 0.0f, startY = 0.0f, startV = 0.0f;
 };
 
-// 61-key Roland Jupiter-8 keyboard (C2..C7, MIDI 36..96: 36 white, 25 black).
+// 61-key Jupiter-8 keyboard (C2..C7, MIDI 36..96: 36 white, 25 black).
 class Jp08Keyboard : public juce::Component, private juce::MidiKeyboardStateListener, private juce::AsyncUpdater
 {
 public:
@@ -532,7 +532,7 @@ public:
         for (int n = LOW_NOTE; n <= HIGH_NOTE; n++)
             down[(size_t)n] = state.isNoteOnForChannels(0xffff, n);
 
-        // Pass 1: 61-key Roland synth-action ivory-white keys
+        // Pass 1: 61-key synth-action ivory-white keys
         for (int n = LOW_NOTE; n <= HIGH_NOTE; n++) {
             if (isBlack(n))
                 continue;
@@ -582,7 +582,7 @@ public:
         g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.70f), 0.0f, 3.0f, Colours::transparentBlack, 0.0f, 18.0f, false));
         g.fillRect(0.0f, 3.0f, w, 15.0f);
 
-        // Pass 2: Sculpted glossy Roland black sharps
+        // Pass 2: Sculpted glossy black sharps
         for (int n = LOW_NOTE; n <= HIGH_NOTE; n++) {
             if (!isBlack(n))
                 continue;
@@ -1565,17 +1565,77 @@ void Panel::build()
     // ------------------------------------------------------------------- row 3 ---
     // wider scales than rows 1-2, for the words; the parts an even gap apart, twice that between sections
     header(LEFT, 421, 2, "UNISON");
-    text("POLY", 124, r3 - TITLE);
-    mapKey(key(juce::Rectangle<float>(dim::keyW, dim::keyH).withCentre({124.0f, r3}),
+    text("POLY", 114, r3 - TITLE);
+    mapKey(key(juce::Rectangle<float>(dim::keyW, dim::keyH).withCentre({114.0f, r3}),
                [this] {
                    proc.setValue(perfParam(UNISON_POLY), proc.value(perfParam(UNISON_POLY)) ? 0 : 1);
                    touch(perfParam(UNISON_POLY));
                },
                [this] { return proc.value(perfParam(UNISON_POLY)) != 0; }),
            perfParam(UNISON_POLY));
-    dots(knob(-1, perfParam(UNISON_VOICES), 206, 2, "VOICES"), POT);
-    dots(knob(-1, perfParam(UNISON_DETUNE), 291, 2, "DETUNE"), POT);
-    dots(knob(-1, perfParam(UNISON_SPREAD), 376, 2, "SPREAD"), POT);
+    text("ANALOG", 167, r3 - TITLE);
+    auto *analogKey = static_cast<Key *>(key(
+        juce::Rectangle<float>(dim::keyW, dim::keyH).withCentre({167.0f, r3}),
+        [this] {
+            auto s = proc.extendedSettings();
+            s.rt.unisonModel = (s.rt.unisonModel == 1) ? 2 : ((s.rt.unisonModel == 2) ? 0 : 1);
+            proc.applyExtendedSettings(s);
+            message(s.rt.unisonModel == 1 ? "UNISON: ANALOG (60%)"
+                  : s.rt.unisonModel == 2 ? "UNISON: ANALOG FULL"
+                                          : "UNISON: CLASSIC");
+        },
+        [this] { return proc.extendedSettings().rt.unisonModel > 0; }));
+    analogKey->setComponentID("unison_analog");
+    analogKey->setTitle("Analog Unison");
+    analogKey->setDescription("Left-click: cycle Analog 60% / Full / Classic. Right-click: Body & Vintage.");
+    analogKey->onMenu = [this](juce::Component &c) {
+        const auto ext = proc.extendedSettings();
+        juce::PopupMenu m;
+        m.addSectionHeader("Analog Unison Model");
+        m.addItem(1, "Analog (60% detune - Default)", true, ext.rt.unisonModel == 1);
+        m.addItem(2, "Analog (100% full detune)", true, ext.rt.unisonModel == 2);
+        m.addItem(3, "Classic (digital)", true, ext.rt.unisonModel == 0);
+        m.addSeparator();
+        m.addSectionHeader("Fundamental Body Anchor");
+        m.addItem(10, "100% (Full bass lock)", true, ext.rt.unisonBody >= 0.90f);
+        m.addItem(11, "75%", true, ext.rt.unisonBody >= 0.65f && ext.rt.unisonBody < 0.90f);
+        m.addItem(12, "50%", true, ext.rt.unisonBody >= 0.40f && ext.rt.unisonBody < 0.65f);
+        m.addItem(13, "25%", true, ext.rt.unisonBody > 0.05f && ext.rt.unisonBody < 0.40f);
+        m.addItem(14, "0% (Off)", true, ext.rt.unisonBody <= 0.05f);
+        m.addSeparator();
+        m.addSectionHeader("Analog Card Trim & Drift");
+        m.addItem(20, "100% (Calibrated vintage)", true, ext.rt.unisonVintage >= 0.75f);
+        m.addItem(21, "50%", true, ext.rt.unisonVintage > 0.15f && ext.rt.unisonVintage < 0.75f);
+        m.addItem(22, "0% (Clean)", true, ext.rt.unisonVintage <= 0.15f);
+        juce::Component::SafePointer<Panel> self(this);
+        m.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(c.getScreenBounds()), [self](int choice) {
+            if (self == nullptr || choice == 0)
+                return;
+            auto cur = self->proc.extendedSettings();
+            switch (choice) {
+            case 1: cur.rt.unisonModel = 1; break;
+            case 2: cur.rt.unisonModel = 2; break;
+            case 3: cur.rt.unisonModel = 0; break;
+            case 10: cur.rt.unisonBody = 1.0f; break;
+            case 11: cur.rt.unisonBody = 0.75f; break;
+            case 12: cur.rt.unisonBody = 0.50f; break;
+            case 13: cur.rt.unisonBody = 0.25f; break;
+            case 14: cur.rt.unisonBody = 0.0f; break;
+            case 20: cur.rt.unisonVintage = 1.0f; break;
+            case 21: cur.rt.unisonVintage = 0.5f; break;
+            case 22: cur.rt.unisonVintage = 0.0f; break;
+            default: break;
+            }
+            self->proc.applyExtendedSettings(cur);
+            self->message(cur.rt.unisonModel == 1 ? "UNISON: ANALOG (60%)"
+                        : cur.rt.unisonModel == 2 ? "UNISON: ANALOG FULL"
+                                                  : "UNISON: CLASSIC");
+            self->repaint();
+        });
+    };
+    dots(knob(-1, perfParam(UNISON_VOICES), 236, 2, "VOICES"), POT);
+    dots(knob(-1, perfParam(UNISON_DETUNE), 309, 2, "DETUNE"), POT);
+    dots(knob(-1, perfParam(UNISON_SPREAD), 382, 2, "SPREAD"), POT);
 
     header(CONTROLS, 800, 2, "VOICE");
     knob(ASSIGN, -1, 521, 2, "ASSIGN", {"POLY1", "POLY2", "SOLO", "UNISON"}, nullptr, 150.0f);
@@ -2000,6 +2060,12 @@ void Am08Editor::updateHoverInfo()
             const int cc = proc.midiCc.assignment(id);
             const bool locked = proc.midiCc.isLocked(id);
             hoverBar_.setInfo(p->getName(64), fmt, cc, locked, proc.midiCc.isLearning(id), c->getDescription());
+            return;
+        }
+        if (id == "unison_analog") {
+            const int m = proc.extendedSettings().rt.unisonModel;
+            const juce::String val = m == 1 ? "Analog (60%)" : (m == 2 ? "Analog Full" : "Classic");
+            hoverBar_.setInfo("Unison Model", val, -1, false, false, c->getDescription());
             return;
         }
     }
