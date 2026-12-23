@@ -3,6 +3,10 @@
 The newest first. To release a new version: raise the number in VERSION, put its notes here under
 "## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
+## 0.5.2
+- Default Unison Model to `Analog (60% detune)` for new instances, add front-panel `ANALOG` button/LED and quick Unison Body / Vintage presets, and remove manufacturer brand names across UI and docs.
+- Add C1 sub-threshold VCA spline and smooth exponential release taper to silence.
+
 ## 0.5.0
 - Commercial suite upgrade: shared suite workflow, lock-free RT safety, MIDI fixes, multi-out buses, and CLAP format.
 - Guard mono multi-bus audio, fix CC 120 keyboard reset, preserve locked master section and locked params across state restore/paste, fix WAV overwrite and Linux standalone config path, and add CLAP to macOS .pkg.
