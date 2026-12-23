@@ -218,7 +218,7 @@ int main(int argc, char **argv)
             const Stats a = play(e, sr, 1.5f);
             for (int n : notes)
                 e.noteOff(n);
-            const Stats b = play(e, sr, 16.0f);
+            const Stats b = play(e, sr, FACTORY[i].p[ENV2_R] > 180 ? 32.0f : 16.0f);
             CHECK(!a.nan && !b.nan, "%s @%g: NaN", FACTORY[i].name, sr);
             CHECK(a.peak < 1.6f, "%s @%g: peak %.2f", FACTORY[i].name, sr, a.peak);
             CHECK(a.rms > 0.002f, "%s @%g: too quiet (rms %.4f)", FACTORY[i].name, sr, a.rms);
@@ -247,7 +247,8 @@ int main(int argc, char **argv)
             const Stats a = play(e, sr, 1.5f);
             for (int n : notes)
                 e.noteOff(n);
-            const Stats b = play(e, sr, 16.0f);
+            const float tailSec = (FACTORY[upperSlot].p[ENV2_R] > 180 || FACTORY[lowerSlot].p[ENV2_R] > 180) ? 32.0f : 16.0f;
+            const Stats b = play(e, sr, tailSec);
             CHECK(!a.nan && !b.nan, "preset %d (%s) @%g: NaN", pi + 1, pr.name, sr);
             CHECK(a.peak < 1.6f, "preset %d (%s) @%g: peak %.2f", pi + 1, pr.name, sr, a.peak);
             CHECK(a.rms > 0.002f, "preset %d (%s) @%g: too quiet (rms %.4f)", pi + 1, pr.name, sr, a.rms);
@@ -1264,6 +1265,51 @@ int main(int argc, char **argv)
         }
         const float held = (float)longest * 512.0f / SR;
         CHECK(held < 0.25f, "a 1-bar host loop holds one sequencer step for %.2f s (a step is 0.125 s)", held);
+    }
+
+    // AM08-016: ENV-2 VCA release fades smoothly across 10 ms windows through deep tail to exact idle silence.
+    {
+        constexpr float kSr = 48000.0f;
+        constexpr int kWin = 480;
+        Engine &e = *fresh(kSr, testPatch({{OSC1_WAVE, W1_SAW}, {MIX, 0}, {CUTOFF, 255}, {RESO, 0},
+                                           {HPF, 0}, {ENV_MOD, 0}, {ENV2_A, 0}, {ENV2_D, 0},
+                                           {ENV2_S, 255}, {ENV2_R, 80}, {AMP_LEVEL, 255}}));
+        e.setParam(perfParam(CHORUS), CH_OFF);
+        e.noteOn(60, 127);
+        play(e, kSr, 0.25f);
+        std::vector<float> wL(kWin), wR(kWin);
+        auto nextWinRms = [&]() {
+            e.render(wL.data(), wR.data(), kWin);
+            double acc = 0.0;
+            int idx = 0;
+            while (idx < kWin) {
+                acc += (double)wL[(size_t)idx] * (double)wL[(size_t)idx];
+                idx++;
+            }
+            return (float)std::sqrt(acc / (double)kWin);
+        };
+        float prevRms = nextWinRms();
+        CHECK(prevRms > 0.05f, "AM08-016 sustained RMS too low: %.5f", prevRms);
+        e.noteOff(60);
+        bool cliff = false;
+        bool steepStep = false;
+        bool sawDeepTail = false;
+        int w = 0;
+        while (w < 250) {
+            const float curRms = nextWinRms();
+            if (prevRms > 0.012589f && curRms < 3.1623e-5f)
+                cliff = true;
+            if (prevRms > 1e-3f && curRms < prevRms * 0.316f)
+                steepStep = true;
+            if (curRms > 0.0f && curRms < 5e-4f)
+                sawDeepTail = true;
+            prevRms = curRms;
+            w++;
+        }
+        CHECK(!cliff && !steepStep, "AM08-016 abrupt release cliff=%d steep=%d", (int)cliff, (int)steepStep);
+        CHECK(sawDeepTail, "AM08-016 missed smooth deep tail (0 < rms < 5e-4)");
+        CHECK(e.voicesSounding() == 0 && prevRms < 1e-6f,
+              "AM08-016 did not reach idle silence (voices=%d endRms=%.3e)", e.voicesSounding(), prevRms);
     }
 
     if (fails == 0)
