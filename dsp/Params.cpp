@@ -119,7 +119,7 @@ const ParamDef &paramDef(int p)
     return PERF_PARAMS[p - NPARTPATCH];
 }
 
-// The JP-08's OSC2 RANGE table, as measured in enorrmann/roland-plugout-reveng (MIT).
+// The JP-08's OSC2 RANGE table, as measured by Emil Norrmann (MIT).
 // Each entry counts the knob values for one semitone, -36 to +24; the octave detents get more.
 static const uint8_t SEMI_RUN[61] = {3, 2, 3, 2, 3, 2, 2, 3, 2, 3, 2, 2, 6, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 4, 8, 6,
                                      6, 6, 6, 6, 7, 6, 6, 6, 6, 6, 6, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 4, 4, 2, 3, 2,

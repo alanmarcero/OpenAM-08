@@ -477,6 +477,14 @@ int main(int argc, char **argv)
     }
 
     {
+        CHECK(openam_unison::Settings{}.model == 1, "AnalogUnison default model should be 1 (Analog 60%%)");
+        {
+            const double p0 = openam_unison::pan(0, 2);
+            const double p1 = openam_unison::pan(1, 2);
+            CHECK(std::fabs(p0 + 0.70710678) < 1e-6 && std::fabs(p1 - 0.70710678) < 1e-6
+                      && std::fabs((p0 * p0 + p1 * p1) * 0.5 - 0.5) < 1e-6,
+                  "Analog 2-voice pan should be +/-0.70710678 (meanSq=0.500)");
+        }
         const auto stack = [SR](int model, float body, int mix, bool sync) {
             auto &engine = *fresh(SR, testPatch({{ASSIGN, AS_UNISON}, {MIX, mix}, {OSC2_TUNE, 139}, {OSC2_SYNC, sync}}));
             engine.setParam(perfParam(UNISON_VOICES), 8);

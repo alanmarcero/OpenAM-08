@@ -1,8 +1,6 @@
 # OpenAM-08
 
-Clean-room bi-timbral polysynth plugin modeled on the Roland JP-08 (Boutique Jupiter-8) mounted on a rack faceplate with a backlit dot-matrix LCD. It comes pre-loaded with Alan Marcero's JP-08 bank (64 patches, 8 patch presets, and 16 sequencer patterns), requires no proprietary firmware or ROM files, and loads and writes native JP-08 `.PRM` backup files.
-
-Unofficial project: not made, endorsed, or supported by Roland Corporation. Knob curves, envelope times, cutoff range, and VCA curve come from decoded JP-08 tables in [enorrmann/roland-plugout-reveng](https://github.com/enorrmann/roland-plugout-reveng) (MIT).
+Clean-room bi-timbral polysynth plugin modeled on the JP-08 (Jupiter-8 architecture) mounted on a rack faceplate with a backlit dot-matrix LCD. It comes pre-loaded with Alan Marcero's JP-08 bank (64 patches, 8 patch presets, and 16 sequencer patterns), requires no proprietary firmware or ROM files, and loads and writes native JP-08 `.PRM` backup files. Knob curves, envelope times, cutoff range, and VCA curve come from measured JP-08 tables by Emil Norrmann (MIT).
 
 ![OpenAM-08 front panel](docs/screenshots/preview.png)
 
@@ -16,8 +14,8 @@ All plugins in this collection are in beta. The Windows build is the main releas
 
 - Dual-VCO JP-08 voice engine: VCO-1 (sine, triangle, sawtooth, pulse, square, noise; 64' to 2'; CROSS MOD from VCO-2), VCO-2 (sine, sawtooth, pulse plus LOW FREQ modes; semitone range 64' to 2'; TUNE; hard SYNC), VCO Modulator (LFO and ENV-1 to VCO-1, VCO-2, or both; manual/LFO/ENV-1 pulse width), SOURCE MIX, HPF, self-oscillating 4-pole VCF (-24 or -12 dB; ENV-1 or ENV-2, LFO MOD, KEY FOLLOW), VCA (LEVEL, 4-step LFO MOD), two ADSRs (ENV-1 polarity; key follow on either or both), and 6-waveform LFO with DELAY TIME.
 - Two independent parts (UPPER and LOWER) playable in WHOLE, DUAL, or SPLIT mode, with POLY1, POLY2, SOLO, and UNISON assign modes and 4 to 24 voices (steps of 4 via MENU; split evenly across parts in DUAL and SPLIT).
-- Dedicated UNISON section with variable voice count (2 to 24 voices, default 4), live detune (0 to 50 cents half-spread), POLY unison mode (chords with full unison stacks across WHOLE/DUAL/SPLIT), and constant-power stereo pan spread (0 to 100%) with RMS gain compensation.
-- In **Extended Settings → Tuning & Voice → Unison Model**, choose **Analog (60% detune)** for a tighter stack or **Analog (full detune)** for the full knob range. At four or more voices, **Unison Vintage** varies the voice circuits and **Unison Body** steadies the fundamental. Body backs off for a close, evenly mixed pair of oscillators. **Classic** is the default for new and existing sessions.
+- Dedicated UNISON section with front-panel `POLY` and `ANALOG` illuminated keys, variable voice count (2 to 24 voices, default 4), live detune (0 to 50 cents half-spread), POLY unison mode (chords with full unison stacks across WHOLE/DUAL/SPLIT), and constant-power stereo pan spread (0 to 100%) with RMS gain compensation.
+- Front-panel **`ANALOG`** unison key (and **Extended Settings → Tuning & Voice → Unison Model**): left-click cycles **Analog (60% detune)** (the default for new instances) → **Analog (full detune)** → **Classic**, and right-click/Alt-click opens quick presets for **Unison Model**, **Unison Body** (steadying the fundamental while backing off for close, evenly mixed oscillator pairs), and **Unison Vintage** (per-card voice circuit tolerances). Existing DAW sessions without an explicit `unisonModel` recall **Classic** cleanly.
 - Arpeggiator (up, down, up/down, random; 1 to 4 octaves; rate) and 16-step sequencer with 16 patterns (on/off/tied steps, note, velocity, gate time, scale, last step, step order, off steps, shuffle), synced to DAW host tempo or internal TEMPO.
 - Onboard effects: JUNO-106 chorus (I, II, I+II), CE-1 chorus with INTENSITY, and JP-08 delay (LEVEL, TIME, FEEDBACK).
 - 61-key onscreen keyboard (C2-C7) with a `BENDER / MOD` spring-return PITCH wheel and a latching MOD wheel, synced with incoming MIDI.
@@ -74,5 +72,3 @@ cmake --build build --config Release --target OpenAm08Shot
 ## License
 
 Licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE), continuing from FAKE5. Bundled UI fonts (`Archivo` and `Michroma`) are licensed under the SIL Open Font License 1.1 (see `fonts/`).
-
-Roland, JP-08, Jupiter-8, JUNO-106, and CE-1 are trademarks of Roland Corporation and are used solely for factual reference.

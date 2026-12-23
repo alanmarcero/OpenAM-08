@@ -10,7 +10,7 @@ namespace amui
 using namespace juce;
 
 // The fonts, the textures and the cached parts: made on first draw, freed when the last editor closes.
-// A function static would be freed at DLL unload, under the Windows loader lock (as found in PROPHET 67).
+// A function static would be freed at DLL unload, under the Windows loader lock.
 struct Store
 {
     Typeface::Ptr t[3];
@@ -950,7 +950,7 @@ void drawJp08Wheel(Graphics &g, Rectangle<float> slot, float value, bool isPitch
         g.setGradientFill(horiz);
         g.fillRoundedRectangle(drum, 3.0f);
 
-        // Roland-style machined horizontal traction ribs rotating smoothly with wheel throw
+        // Machined horizontal traction ribs rotating smoothly with wheel throw
         const float travelAngle = (v - 0.5f) * 1.15f;
         for (int i = -13; i <= 13; i++) {
             const float a = (float)i * 0.11f - travelAngle;

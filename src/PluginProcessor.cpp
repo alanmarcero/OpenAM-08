@@ -1004,8 +1004,8 @@ juce::File Am08Processor::renderPreviewWav()
     am::Engine offline;
     offline.prepare(sr);
     const auto &rt = extendedSettings_.rt;
+    offline.setAnalogUnison(rt.unisonModel, rt.unisonVintage, rt.unisonBody);
     if (rt.unisonModel) {
-        offline.setAnalogUnison(rt.unisonModel, rt.unisonVintage, rt.unisonBody);
         offline.setVintageDriftScale(rt.vintageDrift * 2.0f);
         offline.setStereoVoiceSpread(rt.voiceSpread);
     }
