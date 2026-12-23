@@ -1390,7 +1390,13 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
                 v.st1 = ES_DEC;
             break;
         case ES_DEC: v.env1 += (S1 - v.env1) * kD1; break;
-        case ES_REL: v.env1 = maxf(v.env1 + (0.0193f - v.env1) * kR1, 0.0f); break;
+        case ES_REL: {
+            const float rRail1 = 0.0193f * minf(1.0f, v.env1 * (1.0f / 0.21213203f));
+            v.env1 += (rRail1 - v.env1) * kR1;
+            if (v.env1 < 0.020f)
+                v.env1 = maxf(0.0f, v.env1 - 0.020f * kR1);
+            break;
+        }
         default: break;
         }
         switch (v.st2) {
@@ -1400,16 +1406,22 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
                 v.st2 = ES_DEC;
             break;
         case ES_DEC: v.env2 += (S2 - v.env2) * kD2; break;
-        case ES_REL:
-            v.env2 = maxf(v.env2 + (0.0193f - v.env2) * kR2, 0.0f);
-            if (v.env2 < 0.15f)
-                v.st1 = v.st2 = ES_IDLE;          // the VCA is closed
+        case ES_REL: {
+            const float rRail2 = 0.0193f * minf(1.0f, v.env2 * (1.0f / 0.21213203f));
+            v.env2 += (rRail2 - v.env2) * kR2;
+            if (v.env2 < 0.020f)
+                v.env2 = maxf(0.0f, v.env2 - 0.020f * kR2);
+            if (v.env2 <= 0.015f)
+                v.st1 = v.st2 = ES_IDLE;
             break;
+        }
         default: break;
         }
         const float e1 = v.env1 * v.env1, e2 = v.env2 * v.env2;   // the JP-08 uses each envelope's square
-        // The JP-08's VCA curve on ENV-2's square: 1 at the attack peak, closed below about 0.16.
-        float vca = maxf(0.444274f * e2 * e2 * e2 + 0.186188f * e2 - 0.005f, 0.0f) * (1.0f / 0.36787f) * cur[SM_LEVEL];
+        // The JP-08's VCA curve on ENV-2's square, with a smooth sub-threshold tail below e2 = 0.045.
+        const float rawVca = (e2 >= 0.045f) ? (0.444274f * e2 * e2 * e2 + 0.186188f * e2 - 0.005f)
+                                            : (e2 * e2 * (0.8676148f + 18.23895f * e2));
+        float vca = rawVca * (1.0f / 0.36787f) * cur[SM_LEVEL];
         if (v.join < 1.0f) {
             v.join = minf(1.0f, v.join + steal);
             vca *= v.join * v.join * (3.0f - 2.0f * v.join);
