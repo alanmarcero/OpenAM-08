@@ -82,7 +82,9 @@ private:
         int part = UPPER, key = -1, note = -1;       // key: a MIDI key, K_LINE or K_STACK; -1 when free
         bool gate = false, used = false;
         float vel = 1.0f;
-        float pitch = 60.0f, target = 60.0f, glide = 0.0f;
+        // Double, like env1: in float, the longest glide stalls short of its note at 192 kHz.
+        double pitch = 60.0;
+        float target = 60.0f, glide = 0.0f;
         int uniIdx = 0, uniCount = 1;                // position in a UNISON stack (uniCount == 1 otherwise)
         uint32_t groupId = 0;                        // shared by all voices of one poly-unison note
         Osc o1, o2;

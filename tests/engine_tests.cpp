@@ -1345,6 +1345,24 @@ int main(int argc, char **argv)
               e.voicesSounding(), t);
     }
 
+    // AM08-002: PORTA TIME 255 is a 0.71 s time constant, so 10 s after C4 the glide is on C5.
+    // In float at 192 kHz, its step fell under half a float step 3 cents short.
+    {
+        auto c5Hz = [](bool glide) {
+            Engine &e = *fresh(192000.0f, testPatch({{OSC1_WAVE, W1_SINE}, {MIX, 0}, {PORTA_SW, glide},
+                                                     {PORTA_TIME, 255}}));
+            e.setVintageDriftScale(0.0f);
+            e.noteOn(60, 100);
+            play(e, 192000.0f, 0.1f);
+            e.noteOff(60);
+            e.noteOn(72, 100);
+            play(e, 192000.0f, 10.0f);
+            return pitchOf(e, 192000.0f);
+        };
+        const float cents = 1200.0f * std::log2(c5Hz(true) / c5Hz(false));
+        CHECK(std::fabs(cents) < 1.0f, "AM08-002 PORTA TIME 255 at 192 kHz: the glide ends %.2f cents from C5", cents);
+    }
+
     if (fails == 0)
         std::printf("all engine tests passed\n");
     return fails == 0 ? 0 : 1;
