@@ -883,7 +883,7 @@ void Engine::assignRoles(int part, int note, int count, int first, const int *in
 
 void Engine::startVoice(Voice &v, int part, int key, int note, int vel, int uniIdx, int uniCount, uint32_t groupId, bool cont, bool glide)
 {
-    const float from = cont ? v.pitch : parts[part].lastPitch;
+    const float from = cont ? (float)v.pitch : parts[part].lastPitch;
     v.part = part;
     v.key = key;
     v.note = note;
@@ -1256,7 +1256,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const float lfo = ps.lfoOut;
     const int dst = Q[OSC_MOD_DST];
     const bool to1 = dst != MD_VCO2, to2 = dst != MD_VCO1;
-    const float key = v.pitch + 12.0f * (float)P[perfParam(OCTAVE)] + (float)P[perfParam(TRANSPOSE)];
+    const float key = (float)v.pitch + 12.0f * (float)P[perfParam(OCTAVE)] + (float)P[perfParam(TRANSPOSE)];
     const float position = analog ? unison.detune(v.uniIdx, v.uniCount) : uniNorm(v.uniIdx, v.uniCount);
     const float det = position * (float)P[perfParam(UNISON_DETUNE)];
     float cardPitch = (v.drift + v.own) * vintageDriftScale;
@@ -1264,7 +1264,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     if (analog) {
         const float common = 0.65f * openam_unison::wander(card, analogTime);
         const float offset = 0.35f * openam_unison::wander(card + VOICE_POOL, analogTime);
-        cardPitch = 0.9f * trim(0) + 0.24f * trim(1) * (v.pitch - 60.0f) / 12.0f +
+        cardPitch = 0.9f * trim(0) + 0.24f * trim(1) * ((float)v.pitch - 60.0f) / 12.0f +
                     common * vintageDriftScale * unison.vintage;
         differential = 0.01f * (0.55f * trim(2) + offset * vintageDriftScale * unison.vintage);
     }
