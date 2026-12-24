@@ -764,6 +764,12 @@ int main(int argc, char **argv)
               "LastSessionState recalls patch and VCF cutoff edit across restart");
         stateFile.deleteFile();
     }
+#if JUCE_MAC
+    // SUITE-011: crash recovery compares the autosave with the settings file that the Standalone app writes.
+    check(proc.lastSessionForTesting().standaloneSettingsFile()
+              == juce::File("~/Library/Application Support/OpenAM-08.settings"),
+          "LastSessionState checks the Standalone app's own settings file");
+#endif
     sizeFile.deleteFile();
     if (sizeSaved)
         sizeFile.replaceWithText(savedSize);
