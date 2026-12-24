@@ -776,6 +776,14 @@ int main(int argc, char **argv)
               && suite::LastSessionState::isPluginHelperProcessName("vst3plugintesthost")
               && !suite::LastSessionState::isPluginHelperProcessName("reaper"),
           "LastSessionState stays off in auval, pluginval and the VST3 test host");
+    // SUITE-015: an empty line is the description of a Scala file that has none.
+    {
+        suite::TuningTable scl;
+        const bool loaded = scl.loadSclText("! t.scl\n!\n\n 12\n!\n 100.0\n 200.0\n 300.0\n 400.0\n 500.0\n 600.0\n"
+                                            " 700.0\n 800.0\n 900.0\n 1000.0\n 1100.0\n 1200.0\n");
+        check(loaded && std::abs(scl.noteToHz(72) / scl.noteToHz(60) - 2.0) < 1e-9,
+              "a Scala file with an empty description line loads as 12 equal steps");
+    }
     sizeFile.deleteFile();
     if (sizeSaved)
         sizeFile.replaceWithText(savedSize);
