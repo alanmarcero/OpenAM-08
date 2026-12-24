@@ -2209,8 +2209,17 @@ void Am08Editor::toggleSettings()
         cb.onLoadCcProfile = [this](const juce::File &f) { proc.midiCc.loadProfile(f); };
         cb.onClose = [this] { resized(); };
 
+        // OpenAM-08 does not read these settings.
+        suite::ExtendedSettingsCapabilities caps;
+        caps.showSafetyBuffer = false;
+        caps.showTurboMidi = false;
+        caps.showMulticore = false;
+        caps.showOpenGl = false;
+        caps.showMacros = false;
+        caps.showNotePriority = false;
+        caps.showAuthenticDac = false;
         settings_ = std::make_unique<suite::ExtendedSettingsDialog>(
-            proc.extendedSettings(), &proc.midiCc, &proc.mtsClient(), hw, std::move(cb), "OpenAM-08");
+            proc.extendedSettings(), &proc.midiCc, &proc.mtsClient(), hw, std::move(cb), "OpenAM-08", std::move(caps));
         addChildComponent(*settings_);
         syncThemeAndChrome();
     }
