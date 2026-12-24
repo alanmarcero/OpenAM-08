@@ -892,7 +892,9 @@ int main(int argc, char **argv)
         const int offBlock = (int)(sr / bs), endBlock = offBlock + (int)(tail * sr / bs);
         juce::AudioBuffer<float> b(2, bs);
         int lastLoud = 0;
-        for (int k = 0; k < endBlock; k++) {
+        float endPeak = 0.0f;
+        // Render a quarter past the tail: at key -42 the oscillator clicks every 1.4 s, so a quiet block ends nothing.
+        for (int k = 0; k < endBlock + endBlock / 4; k++) {
             b.clear();
             juce::MidiBuffer m;
             if (k == 0)
@@ -900,11 +902,14 @@ int main(int argc, char **argv)
             if (k == offBlock)
                 m.addEvent(juce::MidiMessage::noteOff(1, 0), 0);
             p.processBlock(b, m);
-            if (b.getMagnitude(0, bs) > 0.001f)
+            const float peak = b.getMagnitude(0, bs);
+            if (peak > 0.001f)
                 lastLoud = k + 1;
+            if (k >= endBlock - (int)(sr / bs) && k < endBlock)
+                endPeak = std::max(endPeak, peak);
         }
-        std::printf("    max release and Post-FX: above -60 dBFS for %.1f s after note-off; %.1f dBFS when the %.0f s tail ends\n",
-                    (lastLoud - offBlock) * bs / sr, juce::Decibels::gainToDecibels(b.getMagnitude(0, bs), -200.0f), tail);
+        std::printf("    max release and Post-FX: above -60 dBFS for %.1f s after note-off; %.1f dBFS in the last second of the %.0f s tail\n",
+                    (lastLoud - offBlock) * bs / sr, juce::Decibels::gainToDecibels(endPeak, -200.0f), tail);
         check(lastLoud < endBlock, "the reported tail covers the longest release and Post-FX ring");
     }
     sizeFile.deleteFile();
