@@ -684,6 +684,21 @@ int main(int argc, char **argv)
             const int room = abCopy->getWidth() - 2 * indent;
             std::printf("    the A>B label needs %.1f px of %d px\n", (double)need, room);
             check(need <= (float)room, "the A>B label fits its button in Verdana, the Windows default font");
+
+            // SUITE-037: at the smallest editor size, the toolbar fits the editor, LIM keeps its full width and the volume slider
+            // keeps its 44 px minimum. The right group fills from the right edge, so the controls before LIM are whole too.
+            const int limW = lim->getWidth(), wasW = ed->getWidth(), wasH = ed->getHeight();
+            ed->setSize(ed->getConstrainer()->getMinimumWidth(), ed->getConstrainer()->getMinimumHeight());
+            int volW = 0;
+            for (auto *k : bar->getChildren())
+                if (auto *sl = dynamic_cast<juce::Slider *>(k); sl != nullptr && sl->getTitle() == "Master Volume")
+                    volW = sl->getWidth();
+            const float barRight = ed->getLocalArea(bar, bar->getLocalBounds().toFloat()).getRight();
+            std::printf("    at the %d px minimum width: toolbar %.1f px, LIM %d of %d px, volume slider %d px\n", ed->getWidth(),
+                        (double)barRight, lim->getWidth(), limW, volW);
+            check(barRight <= (float)ed->getWidth() + 0.5f && lim->getWidth() == limW && volW >= 44,
+                  "every toolbar control keeps its minimum width at the smallest editor size");
+            ed->setSize(wasW, wasH);
         }
     auto parts = [&ed] {
         std::vector<juce::Component *> v;
