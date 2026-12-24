@@ -851,6 +851,62 @@ int main(int argc, char **argv)
         scl.deleteFile();
         kbm.deleteFile();
     }
+    // SUITE-022: the longest release and Post-FX ring fall below -60 dBFS within the reported tail.
+    {
+        struct SlowTempo : juce::AudioPlayHead
+        {
+            juce::Optional<PositionInfo> getPosition() const override
+            {
+                PositionInfo info;
+                info.setBpm(30.0);
+                return info;
+            }
+        } slowTempo;
+        constexpr double sr = 48000.0;
+        constexpr int bs = 512;
+        Am08Processor p;
+        p.setPlayConfigDetails(0, 2, sr, bs);
+        p.setPlayHead(&slowTempo);
+        p.prepareToPlay(sr, bs);
+        auto e = p.extendedSettings();
+        auto &fx = e.rt.postFx;
+        // A synced 1/2-note delay at 30 BPM clamps to the 1.9 s maximum.
+        fx.enabled = fx.delayOn = fx.delaySync = fx.reverbOn = true;
+        fx.delayDiv = 5;
+        fx.delayFeedback = 0.88f;
+        fx.delayDamp = fx.reverbDamp = 0.0f;
+        fx.delayMix = fx.reverbMix = 1.0f;
+        fx.reverbSize = 0.95f;
+        p.applyExtendedSettings(e);
+        p.initPatch();
+        p.setValue(am::perfParam(am::KEY_MODE), am::KM_WHOLE);
+        p.setValue(am::perfParam(am::CHORUS), am::CH_OFF);
+        p.setValue(am::perfParam(am::OCTAVE), -3);
+        p.setValue(am::perfParam(am::TRANSPOSE), -6);
+        p.setValue(am::partParam(am::UPPER, am::ENV2_S), 255);
+        p.setValue(am::partParam(am::UPPER, am::ENV2_R), 255);
+        p.setValue(am::partParam(am::UPPER, am::ENV_KEY_FOLLOW), am::KF_ENV2);
+        for (int q : {am::DELAY_LEVEL, am::DELAY_TIME, am::DELAY_FEEDBACK})
+            p.setValue(am::partParam(am::UPPER, q), 15);
+        const double tail = p.getTailLengthSeconds();
+        const int offBlock = (int)(sr / bs), endBlock = offBlock + (int)(tail * sr / bs);
+        juce::AudioBuffer<float> b(2, bs);
+        int lastLoud = 0;
+        for (int k = 0; k < endBlock; k++) {
+            b.clear();
+            juce::MidiBuffer m;
+            if (k == 0)
+                m.addEvent(juce::MidiMessage::noteOn(1, 0, (juce::uint8)127), 0);
+            if (k == offBlock)
+                m.addEvent(juce::MidiMessage::noteOff(1, 0), 0);
+            p.processBlock(b, m);
+            if (b.getMagnitude(0, bs) > 0.001f)
+                lastLoud = k + 1;
+        }
+        std::printf("    max release and Post-FX: above -60 dBFS for %.1f s after note-off; %.1f dBFS when the %.0f s tail ends\n",
+                    (lastLoud - offBlock) * bs / sr, juce::Decibels::gainToDecibels(b.getMagnitude(0, bs), -200.0f), tail);
+        check(lastLoud < endBlock, "the reported tail covers the longest release and Post-FX ring");
+    }
     sizeFile.deleteFile();
     if (sizeSaved)
         sizeFile.replaceWithText(savedSize);
