@@ -1328,6 +1328,23 @@ int main(int argc, char **argv)
               "AM08-016 did not reach idle silence (voices=%d endRms=%.3e)", e.voicesSounding(), prevRms);
     }
 
+    // AM08-c2: the longest release ends. At key -42 its step per sample was under half a float step, so ENV-2 stalled.
+    {
+        Engine &e = *fresh(48000.0f, testPatch({{ENV2_S, 255}, {ENV2_R, 255}, {ENV_KEY_FOLLOW, KF_ENV2}}));
+        e.setParam(perfParam(OCTAVE), -3);
+        e.setParam(perfParam(TRANSPOSE), -6);
+        e.noteOn(0, 100);
+        play(e, 48000.0f, 1.0f);
+        e.noteOff(0);
+        float t = 0.0f;
+        while (e.voicesSounding() > 0 && t < 1500.0f) {
+            play(e, 48000.0f, 10.0f);
+            t += 10.0f;
+        }
+        CHECK(e.voicesSounding() == 0, "AM08-c2 max release at key -42: %d voices still sound %.0f s after note-off",
+              e.voicesSounding(), t);
+    }
+
     if (fails == 0)
         std::printf("all engine tests passed\n");
     return fails == 0 ? 0 : 1;

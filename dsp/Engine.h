@@ -91,7 +91,8 @@ private:
         float join = 1.0f;
         uint64_t idleSamples = 0;
         float o2now = 0.0f;                          // VCO-2's last value, for CROSS MOD
-        float env1 = 0.0f, env2 = 0.0f;
+        // Double: in float, a step under half a float step rounds to zero, and the longest times stall.
+        double env1 = 0.0, env2 = 0.0;
         uint8_t st1 = ES_IDLE, st2 = ES_IDLE;
         float hpLow = 0.0f, f[4] = {}, y4 = 0.0f;    // hpLow: the HPF's low-pass state
         float lastWc = -1.0f, lastG = 0.0f;
