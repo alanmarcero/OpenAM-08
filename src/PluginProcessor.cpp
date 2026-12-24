@@ -1254,13 +1254,15 @@ void Am08Processor::sendParams()
 }
 
 // A host bypass drops MIDI, so a note-off or pedal-up sent then is lost. The first bypassed block releases every note and the pedal.
-void Am08Processor::processBlockBypassed(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &)
+void Am08Processor::processBlockBypassed(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midi)
 {
     if (!bypassed_) {
         engine.allOff();
         engine.sustain(false);
     }
     bypassed_ = true;
+    // The on-screen keyboard still follows MIDI, so a note-off sent now releases its key.
+    keyboardState.processNextMidiBuffer(midi, 0, buffer.getNumSamples(), false);
     buffer.clear();
 }
 

@@ -137,6 +137,7 @@ int main(int argc, char **argv)
               juce::String::formatted("a note-off or pedal-up sent during a host bypass still ends the notes "
                                       "(voices %d and %d, peaks %.4f and %.4f)",
                                       offVoices, pedalVoices, offPeak, pedalPeak).toRawUTF8());
+        check(!proc.keyboardState.isNoteOn(1, 60), "a note-off sent during a host bypass releases the on-screen key");
 
         // A MIDI setting changed while a key is held must not misread its note-off or pedal-up.
         auto voicesAfterChange = [&](int ch, int key, bool pedal, auto change) {
