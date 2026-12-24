@@ -669,6 +669,21 @@ int main(int argc, char **argv)
             bar->setMasterState(rt.masterVolumeDb, 1, rt.lockMasterSection);
             check(brick == soft && off != soft && restoredOff == off && colour() == soft,
                   "the LIM button lights for SOFT, BRICK and LOOK and goes dark for Off");
+
+            // SUITE-033: "A>B" fits its button in Verdana, the Windows default font.
+            juce::TextButton *abCopy = nullptr;
+            for (auto *k : bar->getChildren())
+                if (auto *b = dynamic_cast<juce::TextButton *>(k); b != nullptr && b->getTitle() == "Copy A/B")
+                    abCopy = b;
+            if (abCopy == nullptr)
+                break;
+            // Same font, indents and 0.7 minimum squash as LookAndFeel_V2::drawButtonText.
+            const float fontH = std::min(16.0f, (float)abCopy->getHeight() * 0.6f);
+            const int indent = std::min(juce::roundToInt(fontH * 0.6f), 2 + std::min(abCopy->getWidth(), abCopy->getHeight()) / 4);
+            const float need = juce::GlyphArrangement::getStringWidth(juce::Font(juce::FontOptions("Verdana", fontH, juce::Font::plain)), "A>B") * 0.7f;
+            const int room = abCopy->getWidth() - 2 * indent;
+            std::printf("    the A>B label needs %.1f px of %d px\n", (double)need, room);
+            check(need <= (float)room, "the A>B label fits its button in Verdana, the Windows default font");
         }
     auto parts = [&ed] {
         std::vector<juce::Component *> v;
