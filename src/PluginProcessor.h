@@ -39,8 +39,8 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
-    // ENV-2 release at key -42 until the voice ends (1372.1 s) plus the Post-FX delay ring at 1.9 s and 0.88 feedback (91.7 s).
-    double getTailLengthSeconds() const override { return 1464.0; }
+    // ENV-2 release to -60 dB at key -42 (659.3 s) plus the Post-FX delay ring at 1.9 s and 0.88 feedback (91.7 s).
+    double getTailLengthSeconds() const override { return 751.0; }
 
     static constexpr int HOST_PROGRAMS = 1024;
     int getNumPrograms() override { return wrapperType == wrapperType_VST3 ? juce::jmax(HOST_PROGRAMS, programCount()) : programCount(); }
