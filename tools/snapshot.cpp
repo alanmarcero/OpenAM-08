@@ -254,6 +254,19 @@ int main(int argc, char **argv)
         check(proc.programName(am::UPPER) == "8-8", "bank select 0 and program change 63: 8-8");
     }
     {
+        // AM08-c3: the DUAL key's Value menu, Reset to Default and automation set WHOLE without the key.
+        proc.setValue(am::perfParam(am::KEY_MODE), am::KM_DUAL);
+        proc.editPart = am::LOWER;
+        proc.setValue(am::perfParam(am::KEY_MODE), am::KM_WHOLE);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+        juce::MidiBuffer m;
+        m.addEvent(juce::MidiMessage::programChange(1, 9), 0);
+        block(m);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(200);
+        check(proc.editPart.load() == am::UPPER && proc.programName(am::UPPER) == "2-2",
+              "WHOLE set through its parameter edits UPPER, the part that sounds, and a program change loads there");
+    }
+    {
         // IMPORT a zip of the 88 files in patches/ into a temporary folder.
         const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("OpenAM-08 import test");
         folder.deleteRecursively();

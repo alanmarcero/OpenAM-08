@@ -1230,6 +1230,9 @@ void Am08Processor::programChange(int pc)
 
 void Am08Processor::timerCallback()
 {
+    // WHOLE plays only UPPER. Menus and automation set it without the DUAL key, which also selects UPPER.
+    if (value(perfParam(KEY_MODE)) == KM_WHOLE)
+        editPart.store(UPPER, std::memory_order_relaxed);
     const uint32_t seq = pcSeq.load(std::memory_order_acquire);
     const int index = pcProgram.exchange(-1, std::memory_order_acq_rel);
     if (index >= 0 && index < programCount())
