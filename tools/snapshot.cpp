@@ -490,6 +490,47 @@ int main(int argc, char **argv)
         ext.rt.ignoreProgramChange = false;
         proc.applyExtendedSettings(ext);
     }
+    // SUITE-006: the Extended Settings master tune moves A4 once.
+    {
+        auto a4Hz = [](double masterA4) {
+            Am08Processor p;
+            p.setPlayConfigDetails(0, 2, 48000.0, 512);
+            p.prepareToPlay(48000.0, 512);
+            auto e = p.extendedSettings();
+            e.rt.masterTuneA4Hz = masterA4;
+            p.applyExtendedSettings(e);
+            p.initPatch();
+            p.setValue(am::perfParam(am::KEY_MODE), am::KM_WHOLE);
+            p.setValue(am::perfParam(am::CHORUS), am::CH_OFF);
+            p.setValue(am::partParam(am::UPPER, am::OSC1_RANGE), 3);
+            p.setValue(am::partParam(am::UPPER, am::OSC1_WAVE), am::W1_SINE);
+            p.setValue(am::partParam(am::UPPER, am::MIX), 0);
+            juce::AudioBuffer<float> b(2, 512);
+            int crossings = 0, first = -1, last = -1;
+            float prev = 0.0f;
+            for (int k = 0; k < 100; k++) {
+                b.clear();
+                juce::MidiBuffer m;
+                if (k == 0)
+                    m.addEvent(juce::MidiMessage::noteOn(1, 69, (juce::uint8)100), 0);
+                p.processBlock(b, m);
+                for (int i = 0; i < 512 && k >= 10; i++) {
+                    const float s = b.getSample(0, i);
+                    if (prev < 0.0f && s >= 0.0f) {
+                        first = first < 0 ? k * 512 + i : first;
+                        last = k * 512 + i;
+                        crossings++;
+                    }
+                    prev = s;
+                }
+            }
+            return crossings > 1 ? (crossings - 1) * 48000.0 / (last - first) : 0.0;
+        };
+        const double movedCents = 1200.0 * std::log2(a4Hz(442.0) / a4Hz(440.0));
+        std::printf("    master tune 442 Hz moves A4 by %.2f cents\n", movedCents);
+        check(std::abs(movedCents - 1200.0 * std::log2(442.0 / 440.0)) < 0.5,
+              "Extended Settings master tune 442 Hz moves A4 by 7.85 cents, not twice that");
+    }
     std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
     if (auto *amEd = dynamic_cast<Am08Editor *>(ed.get()))
         ed->setSize((int)std::lround(Am08Panel::W * scale), amEd->totalHeightForScale(scale));
