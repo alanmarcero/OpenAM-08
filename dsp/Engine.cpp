@@ -150,7 +150,7 @@ constexpr float VOICE_GAIN = 0.5f, DRIVE = 0.5f, RES_MAX = 4.45f;
 const float ARP_STEPS_PER_BEAT[NARPRATE] = {1, 2, 3, 4, 6, 8};
 const float SEQ_STEPS_PER_BEAT[NSEQSCALE] = {8, 4, 3, 6};
 
-inline float coefOf(float sec, float rate) { return 1.0f - std::exp(-1.0f / (maxf(sec, 1e-5f) * rate)); }
+inline double coefOf(double sec, double rate) { return 1.0 - std::exp(-1.0 / (std::max(sec, 1e-5) * rate)); }
 
 float uniNorm(int idx, int count)
 {
@@ -908,7 +908,7 @@ void Engine::startVoice(Voice &v, int part, int key, int note, int vel, int uniI
     v.pitch = glide ? from : (float)note;
     v.glide = 0.0f;
     if (glide)
-        v.glide = coefOf(knotsLut<T_PORTA, true>(P[partParam(part, PORTA_TIME)]), sr / (float)CH);
+        v.glide = (float)coefOf(knotsLut<T_PORTA, true>(P[partParam(part, PORTA_TIME)]), sr / (float)CH);
     v.used = true;
     if (cont)                                    // legato: keep the envelopes running
         return;
@@ -1340,9 +1340,9 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const float follow = fexp2(-(key - 60.0f) / 24.0f);
     const float f1 = (kf == KF_ENV1 || kf == KF_BOTH ? follow : 1.0f) * (1.0f + 0.035f * trim(7));
     const float f2 = (kf == KF_ENV2 || kf == KF_BOTH ? follow : 1.0f) * (1.0f + 0.035f * trim(8));
-    const float kA1 = coefOf(knotsLut<T_ATTACK, true>(Q[ENV1_A]) * f1, sr), kA2 = coefOf(knotsLut<T_ATTACK, true>(Q[ENV2_A]) * f2, sr);
-    const float kD1 = coefOf(knotsLut<T_DECAY, true>(Q[ENV1_D]) * f1, sr), kD2 = coefOf(knotsLut<T_DECAY, true>(Q[ENV2_D]) * f2, sr);
-    const float kR1 = coefOf(knotsLut<T_RELEASE, true>(Q[ENV1_R]) * f1, sr), kR2 = coefOf(knotsLut<T_RELEASE, true>(Q[ENV2_R]) * f2, sr);
+    const double kA1 = coefOf(knotsLut<T_ATTACK, true>(Q[ENV1_A]) * f1, sr), kA2 = coefOf(knotsLut<T_ATTACK, true>(Q[ENV2_A]) * f2, sr);
+    const double kD1 = coefOf(knotsLut<T_DECAY, true>(Q[ENV1_D]) * f1, sr), kD2 = coefOf(knotsLut<T_DECAY, true>(Q[ENV2_D]) * f2, sr);
+    const double kR1 = coefOf(knotsLut<T_RELEASE, true>(Q[ENV1_R]) * f1, sr), kR2 = coefOf(knotsLut<T_RELEASE, true>(Q[ENV2_R]) * f2, sr);
     // The JP-08's SUSTAIN curve: square below 25, linear above. The decay aims at 0.87 of it.
     const int s1 = Q[ENV1_S], s2 = Q[ENV2_S];
     const float S1 = 0.87f * (s1 < 25 ? 0.00016f * (float)(s1 * s1) : (float)s1 / 255.0f);
@@ -1403,10 +1403,10 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
             break;
         case ES_DEC: v.env1 += (S1 - v.env1) * kD1; break;
         case ES_REL: {
-            const float rRail1 = 0.0193f * minf(1.0f, v.env1 * (1.0f / 0.21213203f));
+            const float rRail1 = 0.0193f * minf(1.0f, (float)v.env1 * (1.0f / 0.21213203f));
             v.env1 += (rRail1 - v.env1) * kR1;
             if (v.env1 < 0.020f)
-                v.env1 = maxf(0.0f, v.env1 - 0.020f * kR1);
+                v.env1 = std::max(0.0, v.env1 - 0.020f * kR1);
             break;
         }
         default: break;
@@ -1419,17 +1419,17 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
             break;
         case ES_DEC: v.env2 += (S2 - v.env2) * kD2; break;
         case ES_REL: {
-            const float rRail2 = 0.0193f * minf(1.0f, v.env2 * (1.0f / 0.21213203f));
+            const float rRail2 = 0.0193f * minf(1.0f, (float)v.env2 * (1.0f / 0.21213203f));
             v.env2 += (rRail2 - v.env2) * kR2;
             if (v.env2 < 0.020f)
-                v.env2 = maxf(0.0f, v.env2 - 0.020f * kR2);
+                v.env2 = std::max(0.0, v.env2 - 0.020f * kR2);
             if (v.env2 <= 0.015f)
                 v.st1 = v.st2 = ES_IDLE;
             break;
         }
         default: break;
         }
-        const float e1 = v.env1 * v.env1, e2 = v.env2 * v.env2;   // the JP-08 uses each envelope's square
+        const float e1 = (float)(v.env1 * v.env1), e2 = (float)(v.env2 * v.env2);   // the JP-08 uses each envelope's square
         // The JP-08's VCA curve on ENV-2's square, with a smooth sub-threshold tail below e2 = 0.045.
         const float rawVca = (e2 >= 0.045f) ? (0.444274f * e2 * e2 * e2 + 0.186188f * e2 - 0.005f)
                                             : (e2 * e2 * (0.8676148f + 18.23895f * e2));
