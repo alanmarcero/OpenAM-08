@@ -619,6 +619,20 @@ int main(int argc, char **argv)
         check(shown.contains("Voice Steal Priority:") && unreadHidden,
               "Extended Settings hides the 7 controls that OpenAM-08 never reads");
     }
+    // AM01-002: the patch browser's export button names the .PRM file that it writes.
+    if (auto *amEd = dynamic_cast<Am08Editor *>(ed.get())) {
+        amEd->toggleBrowser();
+        juce::StringArray labels;
+        std::function<void(juce::Component *)> collect = [&](juce::Component *c) {
+            if (auto *b = dynamic_cast<juce::Button *>(c))
+                labels.add(b->getButtonText());
+            for (auto *k : c->getChildren())
+                collect(k);
+        };
+        collect(amEd);
+        amEd->toggleBrowser();
+        check(labels.contains("Exp .PRM") && !labels.contains("Exp .syx"), "the patch browser's export button reads Exp .PRM");
+    }
     // SUITE-013: the LIM button is lit for every limiter mode except Off.
     for (auto *c : ed->getChildren())
         if (auto *bar = dynamic_cast<suite::SuiteToolbar *>(c)) {

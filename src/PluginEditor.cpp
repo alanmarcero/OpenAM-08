@@ -2153,6 +2153,7 @@ void Am08Editor::toggleBrowser()
                     if (fc.getResult() != juce::File()) proc.exportCurrentPatchPrm(fc.getResult());
                 });
         };
+        cb.exportSyxLabel = "Exp .PRM";
         cb.onExportZip = [this] {
             fileChooser_ = std::make_unique<juce::FileChooser>("Export OpenAM-08 Pack (.zip)", juce::File(), "*.zip");
             fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
