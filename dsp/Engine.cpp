@@ -526,7 +526,8 @@ void Engine::partOn(int part, int key, int note, int vel)
     ps.lastVel = vel;
     const int assign = P[partParam(part, ASSIGN)];
     if (assign == AS_SOLO || (assign == AS_UNISON && !P[perfParam(UNISON_POLY)])) {
-        monoTo(part, note, vel, legato);
+        if (monoHeld(part)->key == key)
+            monoTo(part, note, vel, legato);
         return;
     }
     if (assign == AS_UNISON) {
@@ -539,16 +540,16 @@ void Engine::partOn(int part, int key, int note, int vel)
 void Engine::partOff(int part, int key)
 {
     PartState &ps = parts[part];
-    const bool wasLast = ps.nHeld > 0 && ps.held[ps.nHeld - 1].key == key;
+    const Held *sounding = monoHeld(part);
+    const bool wasSounding = sounding && sounding->key == key;
     Held *end = std::remove_if(ps.held, ps.held + ps.nHeld, [key](const Held &h) { return h.key == key; });
     ps.nHeld = (int)(end - ps.held);
     const int assign = P[partParam(part, ASSIGN)];
     if (assign == AS_SOLO || (assign == AS_UNISON && !P[perfParam(UNISON_POLY)])) {
-        if (!wasLast)
+        if (!wasSounding)
             return;
-        // Last-note priority: the previous held key plays again.
-        if (ps.nHeld > 0) {
-            monoTo(part, ps.held[ps.nHeld - 1].note, ps.lastVel, true);
+        if (const Held *next = monoHeld(part)) {
+            monoTo(part, next->note, ps.lastVel, true);
             return;
         }
         monoTo(part, -1, 0, false);
@@ -562,6 +563,17 @@ void Engine::partOff(int part, int key)
         if (v.part == part && v.key == key && v.gate)
             release(v);
     }
+}
+
+// SOLO uses low-note priority (Jupiter-8 owner's manual p.12). Mono UNISON plays the last key.
+const Engine::Held *Engine::monoHeld(int part) const
+{
+    const PartState &ps = parts[part];
+    if (ps.nHeld == 0)
+        return nullptr;
+    if (P[partParam(part, ASSIGN)] != AS_SOLO)
+        return &ps.held[ps.nHeld - 1];
+    return std::min_element(ps.held, ps.held + ps.nHeld, [](const Held &a, const Held &b) { return a.note < b.note; });
 }
 
 void Engine::monoTo(int part, int note, int vel, bool legato)

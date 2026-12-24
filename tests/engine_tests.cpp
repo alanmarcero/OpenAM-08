@@ -291,6 +291,22 @@ int main(int argc, char **argv)
         play(p1, SR, 0.05f);
         CHECK(p1.voicesSounding() == 2, "POLY1: a key played again sounds on %d voices (its release rings on)",
               p1.voicesSounding());
+        // SOLO uses low-note priority (Jupiter-8 owner's manual p.12).
+        Engine &solo = *fresh(SR, testPatch({{ASSIGN, AS_SOLO}, {OSC1_WAVE, W1_SINE}, {MIX, 0}}));
+        solo.noteOn(60, 100);
+        solo.noteOn(67, 100);
+        play(solo, SR, 0.2f);
+        const float c4HeldG4 = pitchOf(solo, SR);
+        solo.noteOff(60);
+        play(solo, SR, 0.2f);
+        const float g4Alone = pitchOf(solo, SR);
+        solo.noteOn(60, 100);
+        play(solo, SR, 0.2f);
+        const float g4HeldC4 = pitchOf(solo, SR);
+        CHECK(std::fabs(c4HeldG4 - 261.6f) < 2.0f && std::fabs(g4Alone - 392.0f) < 3.0f &&
+                  std::fabs(g4HeldC4 - 261.6f) < 2.0f,
+              "SOLO low-note priority: C4 then G4 %.1f Hz, C4 up %.1f Hz, C4 again %.1f Hz", c4HeldG4, g4Alone,
+              g4HeldC4);
     }
 
     // VOICES 4 to 24: extra keys take the oldest voices.

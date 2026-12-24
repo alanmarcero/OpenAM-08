@@ -125,7 +125,7 @@ private:
         // The smoothed knobs (see chunk()). resS -1 makes the next chunk snap them.
         float cutS = 0.0f, resS = -1.0f, envS = 0.0f, hpfS = 0.0f, ampS = 0.0f, mix1S = 0.0f, mix2S = 0.0f;
         float fltLfoS = 0.0f, tremS = 0.0f, slopeS = 0.0f, pol1S = 1.0f;
-        Held held[NKEYS];                            // in press order; SOLO and UNISON play the last
+        Held held[NKEYS];                            // in press order; see monoHeld()
         int nHeld = 0;
         int rotate = 0;                              // POLY1's next voice
         float lastPitch = 60.0f;
@@ -199,6 +199,7 @@ private:
     void poolRange(int part, int &first, int &count) const;
     void partOn(int part, int key, int note, int vel);
     void partOff(int part, int key);
+    const Held *monoHeld(int part) const;            // the held key that SOLO or mono UNISON plays; null when none
     void monoTo(int part, int note, int vel, bool legato);     // SOLO and mono UNISON: the stack to note; -1 releases it
     void polyOn(int part, int key, int note, int vel);
     void polyUnisonOn(int part, int key, int note, int vel);
