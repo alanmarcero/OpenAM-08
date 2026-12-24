@@ -398,7 +398,8 @@ private:
 
 // a lamp the panel blooms. The pass paints only this core; the part itself stays in paint().
 struct EmissivePainter {
-    virtual void paintEmissive(juce::Graphics &g) const = 0;
+    // snapScale: the pixel scale of paint(). The bloom image is half size, so g's own scale is smaller.
+    virtual void paintEmissive(juce::Graphics &g, float snapScale) const = 0;
     virtual ~EmissivePainter() = default;
 };
 
@@ -724,7 +725,7 @@ public:
         // The glow box overlaps the RATE fader's slot.
         setInterceptsMouseClicks(false, false);
     }
-    void paintEmissive(juce::Graphics &g) const override
+    void paintEmissive(juce::Graphics &g, float) const override
     {
         g.setOrigin(-getPosition());
         drawLed(g, c, shown, true);
@@ -757,12 +758,12 @@ class Lcd : public juce::Component, public EmissivePainter
 {
 public:
     Lcd(Panel &pn, juce::Rectangle<float> bezelArea) : panel(pn), bezel(bezelArea) { setBounds(bezel.getSmallestIntegerContainer()); }
-    void paintEmissive(juce::Graphics &g) const override
+    void paintEmissive(juce::Graphics &g, float snapScale) const override
     {
         g.setOrigin(-getPosition());
         const auto glass = lcdGlass(bezel);
         drawDotMatrix(g, juce::Rectangle<float>(357.0f, 52.5f).withCentre(glass.getCentre()), {panel.lcdLine(0), panel.lcdLine(1)}, 20,
-                      col::dotLit, col::dotGhost, true);
+                      col::dotLit, col::dotGhost, true, snapScale);
     }
     void paint(juce::Graphics &g) override
     {
@@ -884,7 +885,8 @@ juce::Rectangle<int> panelAreaIn(const juce::Image &img, juce::Rectangle<int> ar
 
 // Two short passes, lamps only. Panel paint stays matte: the orange caps and silkscreen are not emitters.
 // Only area (panel units: the part being painted) is bloomed, from the lamps within BLOOM_REACH of it.
-void addEmissiveBloom(juce::Image &frame, juce::Image &bloomSrc, juce::Image &bloomTmp, const juce::Component &panel, juce::Rectangle<int> area)
+void addEmissiveBloom(juce::Image &frame, juce::Image &bloomSrc, juce::Image &bloomTmp, const juce::Component &panel, juce::Rectangle<int> area,
+                      float snapScale)
 {
     const int bw = std::max(1, frame.getWidth() / 2), bh = std::max(1, frame.getHeight() / 2);
     if (bloomSrc.getWidth() != bw || bloomSrc.getHeight() != bh) {
@@ -910,7 +912,7 @@ void addEmissiveBloom(juce::Image &frame, juce::Image &bloomSrc, juce::Image &bl
                     continue;
                 juce::Graphics::ScopedSaveState saved(emitters);
                 emitters.addTransform(juce::AffineTransform::translation((float)c->getX(), (float)c->getY()));
-                lamp->paintEmissive(emitters);
+                lamp->paintEmissive(emitters, snapScale);
             }
         }
         blurAxis(bloomSrc, bloomTmp, pass.radius, true, bloomArea);
@@ -1817,7 +1819,7 @@ void Panel::paint(juce::Graphics &g)
         frame.reduceClipRegion(panelAreaIn(litFrame_, area));
         frame.drawImageAt(background, 0, 0);
     }
-    addEmissiveBloom(litFrame_, bloomSrc_, bloomTmp_, *this, area);
+    addEmissiveBloom(litFrame_, bloomSrc_, bloomTmp_, *this, area, sc);
     const int srcH = juce::jlimit(1, litFrame_.getHeight(), (int)std::lround((float)visiblePanelHeight() * backgroundScale));
     g.drawImage(litFrame_, 0, 0, getWidth(), getHeight(), 0, 0, litFrame_.getWidth(), srcH);
 }

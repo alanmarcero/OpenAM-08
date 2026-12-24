@@ -85,9 +85,9 @@ void drawKey(juce::Graphics &, juce::Rectangle<float> face, bool lit, bool down,
 // level: 0..1.
 void drawLed(juce::Graphics &, juce::Point<float> c, float level, bool emissiveOnly = false);
 /* lines of cols characters in LcdFont.h's dots, as large as fits r in whole pixels and centred: the lit dots with their
- * glow, the unlit ones in their own colour (an LCD's ghost grid) */
+ * glow, the unlit ones in their own colour (an LCD's ghost grid). A snapScale above 0 replaces g's pixel scale. */
 void drawDotMatrix(juce::Graphics &, juce::Rectangle<float> r, const juce::StringArray &lines, int cols, juce::Colour lit,
-                   juce::Colour unlit, bool emissiveOnly = false);
+                   juce::Colour unlit, bool emissiveOnly = false, float snapScale = 0.0f);
 // The LCD module: its bezel and glass (paintBackground), then the glass's reflection over the dots.
 juce::Rectangle<float> lcdGlass(juce::Rectangle<float> bezel);
 void drawLcdWindow(juce::Graphics &, juce::Rectangle<float> bezel);

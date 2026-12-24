@@ -701,12 +701,12 @@ void drawLed(Graphics &g, Point<float> c, float level, bool emissiveOnly)
 }
 
 /* --------------------------------------------------------------------------------- the LCD --- */
-void drawDotMatrix(Graphics &g, Rectangle<float> r, const StringArray &lines, int cols, Colour lit, Colour unlit, bool emissiveOnly)
+void drawDotMatrix(Graphics &g, Rectangle<float> r, const StringArray &lines, int cols, Colour lit, Colour unlit, bool emissiveOnly, float snapScale)
 {
     /* square dots, a character five across and a dot apart, the lines a dot and a half apart; the pitch, the dots and the
      * origin in whole pixels, so every dot comes out the same */
     const int cell = lcdfont::COLS + 1, dotCols = cols * cell - 1, dotRows = lines.size() * lcdfont::ROWS;
-    const float sc = pixelScale(g), tall = (float)dotRows + 1.5f * (float)(lines.size() - 1);
+    const float sc = snapScale > 0.0f ? snapScale : pixelScale(g), tall = (float)dotRows + 1.5f * (float)(lines.size() - 1);
     const int px = jmax(1, (int)std::floor(jmin(r.getWidth() / (float)dotCols, r.getHeight() / tall) * sc + 0.01f));
     const float pitch = (float)px / sc, dot = (float)jmax(1, px - jmax(1, roundToInt((float)px * 0.17f))) / sc;
     const float lineGap = (float)roundToInt((float)px * 1.5f) / sc;
