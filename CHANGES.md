@@ -3,6 +3,9 @@
 The newest first. To release a new version: raise the number in VERSION, put its notes here under
 "## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
+## 0.5.5
+- Right-click and Alt-click on a toolbar button or the master volume do nothing. Before, they ran the button, moved the volume to the pointer or reset it to 0 dB.
+
 ## 0.5.4
 - WHOLE set from the DUAL key's right-click menu, Reset to Default, a MIDI CC or automation moves editing to UPPER, the only part WHOLE plays. The panel, program changes and WRITE stayed on the silent LOWER part, and UPPER/LOWER could not switch back.
 
