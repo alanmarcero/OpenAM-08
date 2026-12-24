@@ -770,6 +770,12 @@ int main(int argc, char **argv)
               == juce::File("~/Library/Application Support/OpenAM-08.settings"),
           "LastSessionState checks the Standalone app's own settings file");
 #endif
+    // SUITE-012: validators and test hosts must not write the last-session file.
+    check(suite::LastSessionState::isPluginHelperProcessName("auvaltool")
+              && suite::LastSessionState::isPluginHelperProcessName("pluginval")
+              && suite::LastSessionState::isPluginHelperProcessName("vst3plugintesthost")
+              && !suite::LastSessionState::isPluginHelperProcessName("reaper"),
+          "LastSessionState stays off in auval, pluginval and the VST3 test host");
     sizeFile.deleteFile();
     if (sizeSaved)
         sizeFile.replaceWithText(savedSize);
