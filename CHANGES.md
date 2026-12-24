@@ -3,6 +3,9 @@
 The newest first. To release a new version: raise the number in VERSION, put its notes here under
 "## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
+## 0.5.4
+- WHOLE set from the DUAL key's right-click menu, Reset to Default, a MIDI CC or automation moves editing to UPPER, the only part WHOLE plays. The panel, program changes and WRITE stayed on the silent LOWER part, and UPPER/LOWER could not switch back.
+
 ## 0.5.3
 - SOLO plays the lowest held key (owner's manual p. 12). Mono UNISON still plays the last key.
 - A custom tuning no longer adds the Extended Settings master tune twice.
