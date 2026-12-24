@@ -619,6 +619,30 @@ int main(int argc, char **argv)
         check(shown.contains("Voice Steal Priority:") && unreadHidden,
               "Extended Settings hides the 7 controls that OpenAM-08 never reads");
     }
+    // SUITE-013: the LIM button is lit for every limiter mode except Off.
+    for (auto *c : ed->getChildren())
+        if (auto *bar = dynamic_cast<suite::SuiteToolbar *>(c)) {
+            juce::TextButton *lim = nullptr;
+            for (auto *k : bar->getChildren())
+                if (auto *b = dynamic_cast<juce::TextButton *>(k); b != nullptr && b->getTitle() == "Safety Limiter")
+                    lim = b;
+            if (lim == nullptr)
+                break;
+            auto colour = [lim] { return lim->findColour(juce::TextButton::buttonColourId); };
+            const auto &rt = proc.extendedSettings().rt;
+            const auto soft = colour();
+            lim->onClick();
+            const auto brick = colour();
+            lim->onClick();
+            lim->onClick();
+            const auto off = colour();
+            lim->onClick();
+            bar->setMasterState(rt.masterVolumeDb, 0, rt.lockMasterSection);
+            const auto restoredOff = colour();
+            bar->setMasterState(rt.masterVolumeDb, 1, rt.lockMasterSection);
+            check(brick == soft && off != soft && restoredOff == off && colour() == soft,
+                  "the LIM button lights for SOFT, BRICK and LOOK and goes dark for Off");
+        }
     auto parts = [&ed] {
         std::vector<juce::Component *> v;
         for (auto *c : ed->getChildren())
