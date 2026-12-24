@@ -866,7 +866,7 @@ int main(int argc, char **argv)
         scl.deleteFile();
         kbm.deleteFile();
     }
-    // SUITE-022: the longest release and Post-FX ring fall below -60 dBFS within the reported tail.
+    // SUITE-022: by the reported tail, the longest release and Post-FX ring fall below -60 dBFS or to the no-note floor + 1 dB.
     {
         struct SlowTempo : juce::AudioPlayHead
         {
@@ -879,35 +879,41 @@ int main(int argc, char **argv)
         } slowTempo;
         constexpr double sr = 48000.0;
         constexpr int bs = 512;
-        Am08Processor p;
-        p.setPlayConfigDetails(0, 2, sr, bs);
-        p.setPlayHead(&slowTempo);
-        p.prepareToPlay(sr, bs);
-        auto e = p.extendedSettings();
-        auto &fx = e.rt.postFx;
-        // A synced 1/2-note delay at 30 BPM clamps to the 1.9 s maximum.
-        fx.enabled = fx.delayOn = fx.delaySync = fx.reverbOn = true;
-        fx.delayDiv = 5;
-        fx.delayFeedback = 0.88f;
-        fx.delayDamp = fx.reverbDamp = 0.0f;
-        fx.delayMix = fx.reverbMix = 1.0f;
-        fx.reverbSize = 0.95f;
-        p.applyExtendedSettings(e);
-        p.initPatch();
-        p.setValue(am::perfParam(am::KEY_MODE), am::KM_WHOLE);
-        p.setValue(am::perfParam(am::CHORUS), am::CH_OFF);
-        p.setValue(am::perfParam(am::OCTAVE), -3);
-        p.setValue(am::perfParam(am::TRANSPOSE), -6);
-        p.setValue(am::partParam(am::UPPER, am::ENV2_S), 255);
-        p.setValue(am::partParam(am::UPPER, am::ENV2_R), 255);
-        p.setValue(am::partParam(am::UPPER, am::ENV_KEY_FOLLOW), am::KF_ENV2);
-        for (int q : {am::DELAY_LEVEL, am::DELAY_TIME, am::DELAY_FEEDBACK})
-            p.setValue(am::partParam(am::UPPER, q), 15);
+        auto setUp = [&slowTempo](Am08Processor &p) {
+            p.setPlayConfigDetails(0, 2, sr, bs);
+            p.setPlayHead(&slowTempo);
+            p.prepareToPlay(sr, bs);
+            auto e = p.extendedSettings();
+            auto &fx = e.rt.postFx;
+            // A synced 1/2-note delay at 30 BPM clamps to the 1.9 s maximum.
+            fx.enabled = fx.delayOn = fx.delaySync = fx.reverbOn = true;
+            fx.delayDiv = 5;
+            fx.delayFeedback = 0.88f;
+            fx.delayDamp = fx.reverbDamp = 0.0f;
+            fx.delayMix = fx.reverbMix = 1.0f;
+            fx.reverbSize = 0.95f;
+            p.applyExtendedSettings(e);
+            p.initPatch();
+            p.setValue(am::perfParam(am::KEY_MODE), am::KM_WHOLE);
+            p.setValue(am::perfParam(am::CHORUS), am::CH_OFF);
+            p.setValue(am::perfParam(am::OCTAVE), -3);
+            p.setValue(am::perfParam(am::TRANSPOSE), -6);
+            p.setValue(am::partParam(am::UPPER, am::ENV2_S), 255);
+            p.setValue(am::partParam(am::UPPER, am::ENV2_R), 255);
+            p.setValue(am::partParam(am::UPPER, am::ENV_KEY_FOLLOW), am::KF_ENV2);
+            for (int q : {am::DELAY_LEVEL, am::DELAY_TIME, am::DELAY_FEEDBACK})
+                p.setValue(am::partParam(am::UPPER, q), 15);
+        };
+        // p plays one note for 1 s; q plays none.
+        Am08Processor p, q;
+        setUp(p);
+        setUp(q);
         const double tail = p.getTailLengthSeconds();
         const int offBlock = (int)(sr / bs), endBlock = offBlock + (int)(tail * sr / bs);
         juce::AudioBuffer<float> b(2, bs);
-        int lastLoud = 0;
-        float endPeak = 0.0f;
+        std::vector<float> peaks;
+        float endPeak = 0.0f, floorPeak = 0.0f;
+        double floorSum = 0.0, floorSq = 0.0;
         // Render a quarter past the tail: at key -42 the oscillator clicks every 1.4 s, so a quiet block ends nothing.
         for (int k = 0; k < endBlock + endBlock / 4; k++) {
             b.clear();
@@ -917,15 +923,33 @@ int main(int argc, char **argv)
             if (k == offBlock)
                 m.addEvent(juce::MidiMessage::noteOff(1, 0), 0);
             p.processBlock(b, m);
-            const float peak = b.getMagnitude(0, bs);
-            if (peak > 0.001f)
-                lastLoud = k + 1;
-            if (k >= endBlock - (int)(sr / bs) && k < endBlock)
-                endPeak = std::max(endPeak, peak);
+            peaks.push_back(b.getMagnitude(0, bs));
+            const bool lastSecond = k >= endBlock - offBlock && k < endBlock;
+            if (lastSecond)
+                endPeak = std::max(endPeak, peaks.back());
+            b.clear();
+            m.clear();
+            q.processBlock(b, m);
+            if (lastSecond) {
+                floorPeak = std::max(floorPeak, b.getMagnitude(0, bs));
+                for (int i = 0; i < bs; i++) {
+                    floorSum += b.getSample(0, i);
+                    floorSq += (double)b.getSample(0, i) * b.getSample(0, i);
+                }
+            }
         }
-        std::printf("    max release and Post-FX: above -60 dBFS for %.1f s after note-off; %.1f dBFS in the last second of the %.0f s tail\n",
-                    (lastLoud - offBlock) * bs / sr, juce::Decibels::gainToDecibels(endPeak, -200.0f), tail);
-        check(lastLoud < endBlock, "the reported tail covers the longest release and Post-FX ring");
+        // The floor's DC is its mean. Its AC is the RMS about that mean.
+        const double n = (double)offBlock * bs, dc = floorSum / n, ac = std::sqrt(std::max(0.0, floorSq / n - dc * dc));
+        const float settled = std::max(floorPeak * juce::Decibels::decibelsToGain(1.0f), 0.001f);
+        int lastLoud = 0;
+        for (int k = 0; k < (int)peaks.size(); k++)
+            if (peaks[(size_t)k] > settled)
+                lastLoud = k + 1;
+        auto dB = [](double g) { return juce::Decibels::gainToDecibels(std::abs(g), -200.0); };
+        std::printf("    no-note floor in the tail's last second: peak %.1f dBFS, DC %.1f dBFS, AC %.1f dBFS RMS\n", dB(floorPeak), dB(dc), dB(ac));
+        std::printf("    the note: %.1f dBFS in the tail's last second; above the floor + 1 dB and -60 dBFS for %.1f s after note-off (tail %.0f s)\n",
+                    dB(endPeak), (lastLoud - offBlock) * bs / sr, tail);
+        check(lastLoud < endBlock, "the note falls to the no-note floor + 1 dB, or below -60 dBFS, within the reported tail");
     }
     sizeFile.deleteFile();
     if (sizeSaved)
