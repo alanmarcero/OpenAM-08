@@ -603,6 +603,8 @@ int main(int argc, char **argv)
                 shown.add(b->getButtonText());
             if (auto *l = dynamic_cast<juce::Label *>(c))
                 shown.add(l->getText());
+            if (auto *te = dynamic_cast<juce::TextEditor *>(c))
+                shown.add(te->getText());
             if (auto *t = dynamic_cast<juce::TabbedComponent *>(c))
                 for (int i = 0; i < t->getNumTabs(); i++)
                     collect(t->getTabContentComponent(i));
@@ -618,6 +620,16 @@ int main(int argc, char **argv)
             unreadHidden = unreadHidden && !shown.contains(unread);
         check(shown.contains("Voice Steal Priority:") && unreadHidden,
               "Extended Settings hides the 7 controls that OpenAM-08 never reads");
+        // SUITE-001: the editor accepts every file type that the Guide tab names.
+        const auto dropLine = shown.joinIntoString("\n").fromFirstOccurrenceOf("Drag & Drop", false, false)
+                                  .upToFirstOccurrenceOf("\n", false, false);
+        int named = 0, accepted = 0;
+        for (const auto &token : juce::StringArray::fromTokens(dropLine, " ,", ""))
+            if (token.startsWith(".")) {
+                named++;
+                accepted += amEd->isInterestedInFileDrag({"patch" + token}) ? 1 : 0;
+            }
+        check(named > 0 && accepted == named, "the Guide tab names only file types the editor accepts");
     }
     // AM01-002: the patch browser's export button names the .PRM file that it writes.
     if (auto *amEd = dynamic_cast<Am08Editor *>(ed.get())) {
