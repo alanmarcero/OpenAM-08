@@ -945,7 +945,7 @@ int main(int argc, char **argv)
         } slowTempo;
         constexpr double sr = 48000.0;
         constexpr int bs = 512;
-        auto setUp = [&slowTempo](Am08Processor &p) {
+        auto setUp = [&](Am08Processor &p) {
             p.setPlayConfigDetails(0, 2, sr, bs);
             p.setPlayHead(&slowTempo);
             p.prepareToPlay(sr, bs);
