@@ -1324,7 +1324,7 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
     engine.setVoiceStealMode(audioRt_.voiceStealPriority);
     engine.setPitchBendRangeOverride(audioRt_.pitchBendRangeOverride);
     const int qIdx = isNonRealtime() ? audioRt_.offlineQuality : audioRt_.realtimeQuality;
-    engine.setQualityOverride(qIdx == 0 ? 1 : (qIdx == 2 ? 4 : 0));
+    engine.setQualityOverride(qIdx == 0 ? 1 : (qIdx == 1 ? 2 : (qIdx == 2 ? 4 : 0)));
 
     // Lock-free SPSC part patch updates
     PartPatchCmd pcmd;
