@@ -3,6 +3,9 @@
 The newest first. To release a new version: raise the number in VERSION, put its notes here under
 "## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
+## 0.5.7
+- Capture local sample-rate and block-size constants in the OpenAm08Shot tail test lambda and reserve a 16 MB MSVC stack for OpenAm08Shot and engine tests.
+
 ## 0.5.6
 - Extended Settings Realtime Quality and Offline Render Quality offer Auto (Panel Quality) alongside 1x, 2x and 4x overrides, defaulting to Auto and migrating saved version 1 sessions so the panel QUALITY switch stays live while 2x Standard forces 2x oversampling.
 
