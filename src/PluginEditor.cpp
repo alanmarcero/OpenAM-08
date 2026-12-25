@@ -2225,6 +2225,7 @@ void Am08Editor::toggleSettings()
         caps.showMacros = false;
         caps.showNotePriority = false;
         caps.showAuthenticDac = false;
+        caps.hasPanelQuality = true;
         settings_ = std::make_unique<suite::ExtendedSettingsDialog>(
             proc.extendedSettings(), &proc.midiCc, &proc.mtsClient(), hw, std::move(cb), "OpenAM-08", std::move(caps));
         addChildComponent(*settings_);
