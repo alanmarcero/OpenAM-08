@@ -42,6 +42,10 @@ juce::Rectangle<int> knobBounds(juce::Point<float> c, float scale = 1.0f)
 }
 float legendWidth(const juce::String &s) { return textWidth(font(Face::legend, dim::legend), s); }
 bool isMenuTrigger(const juce::MouseEvent &e) { return e.mods.isPopupMenu() || e.mods.isAltDown(); }
+bool isSecondaryReleaseWhileLeftHeld(const juce::MouseEvent &e) noexcept
+{
+    return e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown();
+}
 
 // ------------------------------------------------------------------------- a parameter's control ---
 // Every part paints in panel units (setOrigin), so it snaps to the same pixels as the background.
@@ -56,6 +60,11 @@ public:
             setDescription("Control: " + q->getName(64));
         }
     }
+    ~Control() override
+    {
+        if (gestureParam != nullptr)
+            gestureParam->endChangeGesture();
+    }
     int index() const { return patch >= 0 ? partParam(panel.proc.editPart.load(), patch) : fixed; }
     juce::RangedAudioParameter *param() const { return panel.proc.param(index()); }
     const ParamDef &def() const { return paramDef(index()); }
@@ -63,6 +72,8 @@ public:
     void set(int v)
     {
         auto *q = param();
+        if (q == nullptr || panel.proc.midiCc.isLocked(q->paramID))
+            return;
         q->setValueNotifyingHost(q->convertTo0to1((float)juce::jlimit(def().lo, def().hi, v)));
         panel.touch(index());
         poll();
@@ -87,11 +98,18 @@ public:
     void mouseDown(const juce::MouseEvent &e) override
     {
         right = isMenuTrigger(e);
+        auto *q = param();
         if (right) {
-            panel.proc.midiCc.showMenu(param()->paramID, *this);
+            if (q != nullptr)
+                panel.proc.midiCc.showMenu(q->paramID, *this);
             return;
         }
-        param()->beginChangeGesture();
+        if (q == nullptr || panel.proc.midiCc.isLocked(q->paramID))
+            return;
+        if (gestureParam != nullptr)
+            gestureParam->endChangeGesture();
+        gestureParam = q;
+        gestureParam->beginChangeGesture();
         startY = e.position.y;
         startV = get();
         press(e);
@@ -100,38 +118,49 @@ public:
     }
     void mouseDrag(const juce::MouseEvent &e) override
     {
-        if (!right && !isMenuTrigger(e))
+        if (gestureParam != nullptr && !right && !isMenuTrigger(e))
             drag(e, startY - e.position.y);
     }
-    void mouseUp(const juce::MouseEvent &) override
+    void mouseUp(const juce::MouseEvent &e) override
     {
-        if (!right) {
-            param()->endChangeGesture();
-            panel.proc.recordUndoCheckpoint(param()->getName(32));
+        if (isSecondaryReleaseWhileLeftHeld(e))
+            return;
+        if (gestureParam != nullptr) {
+            auto *q = gestureParam;
+            gestureParam = nullptr;
+            q->endChangeGesture();
+            panel.proc.recordUndoCheckpoint(q->getName(32));
         }
         right = false;
         repaint();
     }
     void mouseWheelMove(const juce::MouseEvent &e, const juce::MouseWheelDetails &w) override
     {
-        if (!panel.proc.extendedSettings().scrollWheelEnabled)
+        auto *q = param();
+        if (!panel.proc.extendedSettings().scrollWheelEnabled || q == nullptr || panel.proc.midiCc.isLocked(q->paramID))
             return;
         if (std::abs(w.deltaY) < 1e-6f)
             return;
         const int d = w.deltaY > 0 ? 1 : -1;
         const int span = def().hi - def().lo;
-        param()->beginChangeGesture();
+        q->beginChangeGesture();
         set(get() + d * (span > 32 && !e.mods.isShiftDown() ? 4 : 1));
-        param()->endChangeGesture();
-        panel.proc.recordUndoCheckpoint(param()->getName(32));
+        q->endChangeGesture();
+        panel.proc.recordUndoCheckpoint(q->getName(32));
         panel.touch(index());
     }
     void mouseDoubleClick(const juce::MouseEvent &e) override
     {
-        if (isMenuTrigger(e))
-            return;
         auto *q = param();
-        q->beginChangeGesture();
+        if (isMenuTrigger(e) || q == nullptr || panel.proc.midiCc.isLocked(q->paramID))
+            return;
+        if (gestureParam != nullptr && gestureParam != q) {
+            gestureParam->endChangeGesture();
+            gestureParam = nullptr;
+        }
+        if (gestureParam == nullptr)
+            q->beginChangeGesture();
+        gestureParam = nullptr;
         q->setValueNotifyingHost(q->getDefaultValue());
         q->endChangeGesture();
         panel.proc.recordUndoCheckpoint(q->getName(32));
@@ -144,6 +173,7 @@ protected:
     virtual void drag(const juce::MouseEvent &e, float dy) = 0;
 
     Panel &panel;
+    juce::RangedAudioParameter *gestureParam = nullptr;
     int patch, fixed, shown = std::numeric_limits<int>::min(), shownIndex = -1, startV = 0;
     float startY = 0.0f;
     bool right = false;
@@ -244,6 +274,11 @@ public:
         setDescription("Master output volume");
         setBounds(knobBounds(c));
     }
+    ~Volume() override
+    {
+        if (gestureOpen && q != nullptr)
+            q->endChangeGesture();
+    }
     void paint(juce::Graphics &g) override
     {
         g.setOrigin(-getPosition());
@@ -266,6 +301,8 @@ public:
             panel.proc.midiCc.showMenu(q->paramID, *this);
             return;
         }
+        if (q == nullptr || panel.proc.midiCc.isLocked(q->paramID))
+            return;
         start = effectiveNorm();
         dragging = true;
         gestureOpen = true;
@@ -281,8 +318,10 @@ public:
         q->setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, start - (float)e.getDistanceFromDragStartY() / span));
         poll();
     }
-    void mouseUp(const juce::MouseEvent &) override
+    void mouseUp(const juce::MouseEvent &e) override
     {
+        if (isSecondaryReleaseWhileLeftHeld(e))
+            return;
         dragging = false;
         if (gestureOpen) {
             gestureOpen = false;
@@ -293,7 +332,7 @@ public:
     }
     void mouseDoubleClick(const juce::MouseEvent &e) override
     {
-        if (isMenuTrigger(e))
+        if (isMenuTrigger(e) || q == nullptr || panel.proc.midiCc.isLocked(q->paramID))
             return;
         dragging = false;
         if (!gestureOpen)
@@ -307,7 +346,7 @@ public:
     }
     void mouseWheelMove(const juce::MouseEvent &e, const juce::MouseWheelDetails &w) override
     {
-        if (!panel.proc.extendedSettings().scrollWheelEnabled || dragging)
+        if (!panel.proc.extendedSettings().scrollWheelEnabled || dragging || q == nullptr || panel.proc.midiCc.isLocked(q->paramID))
             return;
         const float step = e.mods.isShiftDown() ? 0.01f : 0.05f;
         q->beginChangeGesture();
@@ -337,10 +376,12 @@ public:
     {
         setBounds(face.expanded(dim::keyGlow).getSmallestIntegerContainer());
     }
+    ~Key() override { stopTimer(); }
     std::function<void(bool)> onDown;
     std::function<void()> onHold;
     std::function<void(bool)> onUp;
     std::function<void(juce::Component &)> onMenu;   // a right click: the MIDI CC menu of the parameter it switches
+    std::function<bool()> isLocked;
     bool repeats = false;
     void paint(juce::Graphics &g) override
     {
@@ -364,6 +405,9 @@ public:
                 onMenu(*this);
             return;
         }
+        if (isLocked && isLocked())
+            return;
+        activeDown = true;
         held = false;
         if (onDown)
             onDown(e.mods.isShiftDown());
@@ -371,11 +415,14 @@ public:
             startTimer(repeats ? 420 : 800);
         repaint();
     }
-    void mouseUp(const juce::MouseEvent &) override
+    void mouseUp(const juce::MouseEvent &e) override
     {
+        if (isSecondaryReleaseWhileLeftHeld(e))
+            return;
         stopTimer();
-        if (onUp && !right)
+        if (onUp && activeDown && !right)
             onUp(held);
+        activeDown = false;
         right = false;
         repaint();
     }
@@ -402,7 +449,7 @@ private:
     }
     juce::Rectangle<float> face;
     std::function<bool()> isLit;
-    bool shownLit = false, held = false, right = false;
+    bool shownLit = false, held = false, right = false, activeDown = false;
 };
 
 // a lamp the panel blooms. The pass paints only this core; the part itself stays in paint().
@@ -422,10 +469,22 @@ public:
         setBounds(slotArea.expanded(5.0f).getSmallestIntegerContainer());
         setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
     }
-    ~Jp08Wheel() override
+    ~Jp08Wheel() override { cancelDrag(); }
+    void cancelDrag()
     {
-        if (dragging && isPitch)
+        if (!dragging)
+            return;
+        dragging = false;
+        if (isPitch) {
             setWheel(0.5f);
+            return;
+        }
+        repaint();
+    }
+    void visibilityChanged() override
+    {
+        if (!isVisible())
+            cancelDrag();
     }
     void paint(juce::Graphics &g) override
     {
@@ -459,16 +518,11 @@ public:
         const float travel = slot.getHeight() * (e.mods.isShiftDown() ? 2.6f : 0.85f);
         setWheel(juce::jlimit(0.0f, 1.0f, startV + (startY - e.position.y) / juce::jmax(1.0f, travel)));
     }
-    void mouseUp(const juce::MouseEvent &) override
+    void mouseUp(const juce::MouseEvent &e) override
     {
-        if (!dragging)
+        if (!dragging || isSecondaryReleaseWhileLeftHeld(e))
             return;
-        dragging = false;
-        if (isPitch) {
-            setWheel(0.5f);
-            return;
-        }
-        repaint();
+        cancelDrag();
     }
     void mouseWheelMove(const juce::MouseEvent &e, const juce::MouseWheelDetails &w) override
     {
@@ -526,11 +580,22 @@ public:
     ~Jp08Keyboard() override
     {
         cancelPendingUpdate();
+        cancelDrag();
+        state.removeListener(this);
+    }
+    void cancelDrag()
+    {
+        leftDragging = false;
         if (mouseNote >= 0) {
             state.noteOff(1, mouseNote, 0.0f);
             mouseNote = -1;
+            repaint();
         }
-        state.removeListener(this);
+    }
+    void visibilityChanged() override
+    {
+        if (!isVisible())
+            cancelDrag();
     }
     void paint(juce::Graphics &g) override
     {
@@ -635,6 +700,7 @@ public:
     {
         if (isMenuTrigger(e))
             return;
+        leftDragging = true;
         const int n = hitNote(e.position);
         if (n < 0)
             return;
@@ -644,7 +710,7 @@ public:
     }
     void mouseDrag(const juce::MouseEvent &e) override
     {
-        if (isMenuTrigger(e))
+        if (!leftDragging)
             return;
         const int n = hitNote(e.position);
         if (n == mouseNote)
@@ -656,13 +722,11 @@ public:
             state.noteOn(1, mouseNote, velocityAt(e.position.y, isBlack(mouseNote)));
         repaint();
     }
-    void mouseUp(const juce::MouseEvent &) override
+    void mouseUp(const juce::MouseEvent &e) override
     {
-        if (mouseNote < 0)
+        if (!leftDragging || isSecondaryReleaseWhileLeftHeld(e))
             return;
-        state.noteOff(1, mouseNote, 0.0f);
-        mouseNote = -1;
-        repaint();
+        cancelDrag();
     }
     void mouseMove(const juce::MouseEvent &e) override
     {
@@ -721,6 +785,7 @@ private:
 
     juce::MidiKeyboardState &state;
     int mouseNote = -1, hoverNote = -1;
+    bool leftDragging = false;
 };
 
 // -------------------------------------------------------------------------------- an LED ---
@@ -1418,6 +1483,7 @@ juce::Component *Panel::key(juce::Rectangle<float> face, std::function<void()> p
 void Panel::mapKey(juce::Component *k, int param)
 {
     ((Key *)k)->onMenu = [this, param](juce::Component &c) { proc.midiCc.showMenu(proc.param(param)->paramID, c); };
+    ((Key *)k)->isLocked = [this, param] { return !seqMode && proc.midiCc.isLocked(proc.param(param)->paramID); };
 }
 
 void Panel::bracket(float x0, float x1, float capTop, const juce::String &name, bool down)
@@ -1875,6 +1941,8 @@ void Panel::timerCallback()
 
 void Panel::setKeyboardDeckVisible(bool visible)
 {
+    if (!visible)
+        cancelPerformanceDrag();
     keyboardDeckVisible_ = visible;
     for (const char *id : {"wheel:pitch", "wheel:mod", "keyboard:jp08"}) {
         if (auto *c = findChildWithID(id))
@@ -1882,6 +1950,15 @@ void Panel::setKeyboardDeckVisible(bool visible)
     }
     setSize(W, visiblePanelHeight());
     repaint();
+}
+
+void Panel::cancelPerformanceDrag()
+{
+    for (const char *id : {"wheel:pitch", "wheel:mod"})
+        if (auto *w = dynamic_cast<Jp08Wheel *>(findChildWithID(id)))
+            w->cancelDrag();
+    if (auto *kb = dynamic_cast<Jp08Keyboard *>(findChildWithID("keyboard:jp08")))
+        kb->cancelDrag();
 }
 
 /* ============================================================================== the editor === */
@@ -1899,7 +1976,10 @@ Am08Editor::Am08Editor(Am08Processor &p) : AudioProcessorEditor(&p), proc(p), pa
     tcb.onRedo = [this] { proc.redo(); };
     tcb.onSelectAb = [this](int slot) { proc.selectAbSlot(slot); };
     tcb.onCopyAb = [this] { proc.copyAbSlot(); };
-    tcb.onPanic = [this] { proc.command(Am08Processor::C_PANIC); };
+    tcb.onPanic = [this] {
+        panel.cancelPerformanceDrag();
+        proc.command(Am08Processor::C_PANIC);
+    };
     tcb.onMasterVolumeChanged = [this](float db) {
         auto s = proc.extendedSettings();
         s.rt.masterVolumeDb = db;
@@ -2099,18 +2179,30 @@ void Am08Editor::updateHoverInfo()
 
 bool Am08Editor::keyPressed(const juce::KeyPress &key)
 {
+    if (dynamic_cast<juce::TextEditor *>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+        return false;
     if (key == juce::KeyPress::escapeKey) {
         if (browser_ != nullptr && browser_->isVisible()) { browser_->setVisible(false); return true; }
         if (settings_ != nullptr && settings_->isVisible()) { settings_->setVisible(false); return true; }
+        panel.cancelPerformanceDrag();
         proc.command(Am08Processor::C_PANIC);
         return true;
     }
-    if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'z' || key.getKeyCode() == 'Z')) {
-        if (key.getModifiers().isShiftDown())
-            proc.redo();
-        else
+    if ((browser_ != nullptr && browser_->isVisible()) || (settings_ != nullptr && settings_->isVisible()))
+        return false;
+    if (key.getModifiers().isCommandDown() && !key.getModifiers().isAltDown()) {
+        if (key.getKeyCode() == 'z' || key.getKeyCode() == 'Z') {
+            if (key.getModifiers().isShiftDown()) {
+                proc.redo();
+                return true;
+            }
             proc.undo();
-        return true;
+            return true;
+        }
+        if (key.getKeyCode() == 'y' || key.getKeyCode() == 'Y') {
+            proc.redo();
+            return true;
+        }
     }
     return false;
 }
@@ -2152,6 +2244,7 @@ void Am08Editor::toggleBrowser()
         suite::PatchBrowserComponent::Callbacks cb;
         cb.onLoadPatch = [this](const suite::PatchRecord &rec) { proc.loadPatchRecord(rec); };
         cb.onAutoAudition = [this] { proc.triggerAutoAudition(); };
+        cb.onStopAudition = [this] { proc.stopAutoAudition(); };
         cb.onSavePatch = [this](const juce::String &name, const juce::String &) {
             proc.writeProgram(name);
             if (browser_ != nullptr) browser_->reload();
