@@ -57,13 +57,18 @@ juce::String slotName(int slot) { return slot >= 0 && slot < 64 ? juce::String(s
 std::unique_ptr<juce::AudioParameterInt> makeIntParam(int p)
 {
     const ParamDef &d = paramDef(p);
+    auto fmt = [p](int v) {
+        char t[32];
+        paramText(p, v, t, sizeof t);
+        return juce::String(t);
+    };
     return std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{idOf(p), 1}, nameOfParam(p), d.lo, d.hi, d.def,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction([p](int v, int) {
-            char t[32];
-            paramText(p, v, t, sizeof t);
-            return juce::String(t);
-        }));
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([fmt](int v, int) { return fmt(v); })
+            .withValueFromStringFunction([lo = d.lo, hi = d.hi, def = d.def, fmt](const juce::String &s) {
+                return MidiCcMapping::parseFormattedIntParam(lo, hi, def, fmt, s);
+            }));
 }
 } // namespace
 
@@ -123,6 +128,11 @@ Am08Processor::Am08Processor()
         ccEntries_[p] = midiCc.findEntry(raw[p]);
     }
     ccVolume_ = midiCc.findEntry("volume");
+    midiCc.setOverrideClearedHook([](void *ctx, const juce::RangedAudioParameter *param) noexcept {
+        auto *self = static_cast<Am08Processor *>(ctx);
+        if (param == nullptr || (self->ccVolume_ != nullptr && param == &self->ccVolume_->parameter))
+            self->ccVolScale_.store(1.0f, std::memory_order_relaxed);
+    }, this);
     for (auto &l : lfoNow)
         l.store(0.0f);
     for (const auto &m : JP08_CC)
@@ -606,7 +616,7 @@ void Am08Processor::refreshPatchBanks()
     std::vector<suite::BankRecord> banks;
     suite::BankRecord factoryBank;
     factoryBank.id = "factory";
-    factoryBank.name = "JP-08 Factory (64)";
+    factoryBank.name = "JP-08 Factory";
     factoryBank.kind = suite::BankKind::Factory;
     factoryBank.readOnly = true;
     factoryBank.originalIndex = 0;
@@ -923,6 +933,7 @@ bool Am08Processor::pastePatchClipboard()
 }
 
 void Am08Processor::triggerAutoAudition() { command(C_AUDITION, 60); }
+void Am08Processor::stopAutoAudition() { command(C_STOP_AUDITION); }
 
 juce::MemoryBlock Am08Processor::capturePatchSnapshot()
 {
@@ -1367,6 +1378,8 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
     while (cmdQueue_.pop(cmd)) {
         if (cmd.c == C_PANIC) {
             engine.panic();
+            engine.bend(0.0f);
+            pitchBendNow.store(0.0f, std::memory_order_relaxed);
             postFx_.reset();
             safetyLimiter_.reset();
             resetAuxDelay();
@@ -1376,9 +1389,17 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
             ccVolScale_ = 1.0f;
             ccExprScale_ = 1.0f;
             auditionSamplesLeft_ = 0;
-        } else if (cmd.c == C_AUDITION) {
-            engine.noteOn(cmd.v > 0 ? cmd.v : 60, 100, 1);
+        }
+        if (cmd.c == C_AUDITION) {
+            if (auditionSamplesLeft_ > 0)
+                engine.noteOff(auditionNote_, 1);
+            auditionNote_ = cmd.v > 0 ? cmd.v : 60;
+            engine.noteOn(auditionNote_, 100, 1);
             auditionSamplesLeft_ = std::max(1, (int)(preparedRate_ * 0.35));
+        }
+        if (cmd.c == C_STOP_AUDITION && auditionSamplesLeft_ > 0) {
+            engine.noteOff(auditionNote_, 1);
+            auditionSamplesLeft_ = 0;
         }
     }
 
@@ -1386,7 +1407,7 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
         auditionSamplesLeft_ -= n;
         if (auditionSamplesLeft_ <= 0) {
             auditionSamplesLeft_ = 0;
-            engine.noteOff(60, 1);
+            engine.noteOff(auditionNote_, 1);
         }
     }
 
@@ -1492,7 +1513,7 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
 
     // Read MidiCcMapping::valueForEntry(ccVolume_) instead of raw APVTS so mapped Volume CC works!
     const float vol = MidiCcMapping::valueForEntry(ccVolume_);
-    const float gain = vol * vol * 2.0f * ccVolScale_ * ccExprScale_;
+    const float gain = vol * vol * 2.0f * ccVolScale_.load(std::memory_order_relaxed) * ccExprScale_;
     for (int i = 0; i < n; ++i) {
         const float g = gainGlide_.next(gain);
         if (isStereoMain) {

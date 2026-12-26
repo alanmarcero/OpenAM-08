@@ -43,6 +43,7 @@ public:
     bool stepLit(int step) const;
     void stepKeys(juce::Component *key, int step, std::function<void()> down, std::function<void(bool)> up);
     void setKeyboardDeckVisible(bool visible);
+    void cancelPerformanceDrag();
     bool isKeyboardDeckVisible() const noexcept { return keyboardDeckVisible_; }
     int visiblePanelHeight() const noexcept { return keyboardDeckVisible_ ? H : 800; }
     int bank = 0;

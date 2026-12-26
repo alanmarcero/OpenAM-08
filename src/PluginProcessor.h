@@ -76,7 +76,7 @@ public:
     am::Pattern pattern(int i) const;
     void setPattern(int i, const am::Pattern &p);
 
-    enum Cmd { C_PANIC, C_AUDITION };
+    enum Cmd { C_PANIC, C_AUDITION, C_STOP_AUDITION };
     void command(Cmd c, int v = 0);
 
     std::atomic<int> voicesNow{0}, seqStepNow{-1}, lastNote{-1}, lastVelocity{100};
@@ -125,6 +125,7 @@ public:
     void copyPatchClipboard();
     bool pastePatchClipboard();
     void triggerAutoAudition();
+    void stopAutoAudition();
     bool loadScalaFiles(const juce::File &scl, const juce::File &kbm = {});
     bool loadTunFile(const juce::File &tun);
     void resetMicrotuning();
@@ -176,7 +177,7 @@ private:
     int16_t sent[am::NPARAM] = {};
     int program[am::NPART] = {0, 0};
     am::Glide gainGlide_;
-    float ccVolScale_ = 1.0f;
+    std::atomic<float> ccVolScale_{1.0f};
     float ccExprScale_ = 1.0f;
     double preparedRate_ = 48000.0;
     int reportedLatency_ = 0;
@@ -198,6 +199,7 @@ private:
     std::atomic<uint32_t> pcSeq{0}, pcDone{0};
     int bankMsb = 0, bankLsb = 0;
     int auditionSamplesLeft_ = 0;
+    int auditionNote_ = 60;
     bool bypassed_ = false;                      // set by the first bypassed block; processBlock clears it
 
     struct Command {
