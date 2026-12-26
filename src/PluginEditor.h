@@ -120,6 +120,34 @@ private:
     void syncThemeAndChrome();
     void updateHoverInfo();
 
+    struct EditorTooltipWindow final : juce::TooltipWindow
+    {
+        using juce::TooltipWindow::TooltipWindow;
+        void setEnabledState(bool on)
+        {
+            enabled_ = on;
+            if (!enabled_)
+                hideTip();
+        }
+        juce::String getTipFor(juce::Component &c) override
+        {
+            if (!enabled_ || juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
+                return {};
+            for (auto *comp = &c; comp != nullptr; comp = comp->getParentComponent()) {
+                if (comp->isCurrentlyBlockedByAnotherModalComponent())
+                    return {};
+                const auto tip = comp->getPeer() != nullptr ? juce::TooltipWindow::getTipFor(*comp)
+                                                            : (dynamic_cast<juce::TooltipClient *>(comp) != nullptr
+                                                                   ? dynamic_cast<juce::TooltipClient *>(comp)->getTooltip()
+                                                                   : juce::String());
+                if (tip.isNotEmpty())
+                    return tip;
+            }
+            return {};
+        }
+        bool enabled_ = true;
+    };
+
     Am08Processor &proc;
     juce::SharedResourcePointer<amui::UiResources> resources;   // declared before the panel, so it outlives the panel
     Am08Panel panel;
@@ -128,7 +156,7 @@ private:
     std::unique_ptr<suite::PatchBrowserComponent> browser_;
     std::unique_ptr<suite::ExtendedSettingsDialog> settings_;
     std::unique_ptr<juce::FileChooser> fileChooser_;
-    juce::TooltipWindow tooltips{nullptr, 700};
+    EditorTooltipWindow tooltips{this, 650};
     bool sized = false;                          // resized() stores no scale before the constructor ends
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Am08Editor)
 };

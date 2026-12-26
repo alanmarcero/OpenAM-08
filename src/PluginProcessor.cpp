@@ -89,9 +89,22 @@ juce::AudioProcessorValueTreeState::ParameterLayout Am08Processor::createLayout(
     auto masterGrp = std::make_unique<juce::AudioProcessorParameterGroup>("grp_master", "Master", " | ");
     masterGrp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"volume", 1}, "Volume", juce::NormalisableRange<float>(0.0f, 1.0f), 0.7f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float v, int) {
-            return v <= 0.0001f ? juce::String("-inf") : juce::String(20.0f * std::log10(v * v * 2.0f), 1) + " dB";
-        })));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) {
+                if (v <= 0.0001f)
+                    return juce::String("-inf");
+                const float db = 20.0f * std::log10(v * v * 2.0f);
+                return juce::String(std::abs(db) < 0.05f ? 0.0f : db, 1) + " dB";
+            })
+            .withValueFromStringFunction([](const juce::String &s) {
+                const auto t = s.trim();
+                if (t.startsWithIgnoreCase("-inf"))
+                    return 0.0f;
+                const double db = static_cast<double>(t.getFloatValue());
+                if (db <= -140.0)
+                    return 0.0f;
+                return juce::jlimit(0.0f, 1.0f, static_cast<float>(std::sqrt(0.5 * std::pow(10.0, db / 20.0))));
+            })));
     layout.add(std::move(masterGrp));
     return layout;
 }
@@ -1043,7 +1056,10 @@ juce::File Am08Processor::renderPatternMidiFile()
         seq.addEvent(juce::MidiMessage::noteOff(1, (int)pt.note[i]), start + dur);
     }
     seq.updateMatchedPairs();
-    return suite::MidiDragButton::writeTempMidi("OpenAM-08-pattern-" + juce::String(idx + 1), seq, 480);
+    const double bpm = value(perfParam(HOST_SYNC)) != 0 && bpmNow.load(std::memory_order_relaxed) > 1.0f
+                           ? static_cast<double>(bpmNow.load(std::memory_order_relaxed))
+                           : static_cast<double>(value(perfParam(TEMPO)));
+    return suite::MidiDragButton::writeTempMidi("OpenAM-08-pattern-" + juce::String(idx + 1), seq, bpm, 480);
 }
 
 /* ------------------------------------------------------------------------------- the block --- */
@@ -1092,6 +1108,7 @@ void Am08Processor::prepareToPlay(double sampleRate, int samplesPerBlock)
 void Am08Processor::reset()
 {
     engine.panic();
+    keyboardState.reset();
     postFx_.reset();
     safetyLimiter_.reset();
     resetAuxDelay();
