@@ -3,6 +3,11 @@
 The newest first. To release a new version: raise the number in VERSION, put its notes here under
 "## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
+## 0.5.8
+- Fixed Drag MIDI pattern export passing ticks-per-quarter-note (`480`) as BPM so exported MIDI clips keep the patch tempo.
+- Direct value entry pre-fills formatted display text and round-trips all 112 integer and dB parameters (`0` on Volume sets `0.0 dB`).
+- Removed duplicate `(64)` bank count suffixes in the Patch Browser, anchored popup menus, guarded buttons against right-click and Alt-click activation, and cleared MIDI CC overrides on default reset.
+
 ## 0.5.7
 - Capture local sample-rate and block-size constants in the OpenAm08Shot tail test lambda and reserve a 16 MB MSVC stack for OpenAm08Shot and engine tests.
 
