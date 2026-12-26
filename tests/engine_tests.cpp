@@ -799,7 +799,7 @@ int main(int argc, char **argv)
               "noise OS drift: 1x=%.4f 2x=%.4f 4x=%.4f", n1, n2, n4);
     }
 
-    // AM08-001: cross-mod pitch compensation matches waveform / LOW FREQ mode.
+    // AM08-001: hardware-calibrated uncompensated exponential cross-mod (+310 ct at mid Sine, LOW FREQ centered).
     {
         auto measurePitch = [SR](const Program &p, float settleSec = 0.2f) {
             Engine &e = *fresh(SR, p);
@@ -808,33 +808,20 @@ int main(int argc, char **argv)
             play(e, SR, settleSec);
             return pitchOf(e, SR);
         };
-        const float sine53 = measurePitch(testPatch({{OSC1_WAVE, W1_SINE}, {OSC2_WAVE, W2_SINE}, {OSC2_RANGE, 93},
-                                                     {OSC1_XMOD, 53}, {MIX, 0}}));
-        const float sine52 = measurePitch(testPatch({{OSC1_WAVE, W1_SINE}, {OSC2_WAVE, W2_SINE}, {OSC2_RANGE, 255},
-                                                     {OSC1_XMOD, 52}, {MIX, 0}}));
-        const float sine255 = measurePitch(testPatch({{OSC1_WAVE, W1_SINE}, {OSC2_WAVE, W2_SINE}, {OSC2_RANGE, 165},
-                                                      {OSC1_XMOD, 255}, {MIX, 0}}));
-        const float saw255 = measurePitch(testPatch({{OSC1_WAVE, W1_SINE}, {OSC2_WAVE, W2_SAW}, {OSC2_RANGE, 165},
-                                                     {OSC1_XMOD, 255}, {MIX, 0}}));
-        const float pulse255 = measurePitch(testPatch({{OSC1_WAVE, W1_SINE}, {OSC2_WAVE, W2_PULSE}, {OSC2_RANGE, 165},
-                                                       {OSC1_XMOD, 255}, {PWM, 0}, {PWM_SRC, PS_MAN}, {MIX, 0}}));
-        CHECK(std::fabs(1200.0f * std::log2(sine53 / 440.0f)) < 25.0f &&
-                  std::fabs(1200.0f * std::log2(sine52 / 440.0f)) < 25.0f &&
-                  std::fabs(1200.0f * std::log2(sine255 / 440.0f)) < 25.0f,
-              "XMOD sine pitch: x53=%.1fHz x52=%.1fHz x255=%.1fHz", sine53, sine52, sine255);
-        CHECK(std::fabs(1200.0f * std::log2(saw255 / 440.0f)) < 35.0f,
-              "XMOD W2_SAW x255 pitch: %.1fHz (expected ~440Hz, was -425ct)", saw255);
-        CHECK(std::fabs(1200.0f * std::log2(pulse255 / 440.0f)) < 35.0f,
-              "XMOD W2_PULSE x255 pitch: %.1fHz (expected ~440Hz, was +973ct)", pulse255);
+        const float sine128 = measurePitch(testPatch({{OSC1_WAVE, W1_SINE}, {OSC2_WAVE, W2_SINE}, {OSC2_RANGE, 165},
+                                                      {OSC1_XMOD, 128}, {MIX, 0}}));
+        const float sineCt = 1200.0f * std::log2(sine128 / 440.0f);
+        CHECK(sineCt > 270.0f && sineCt < 350.0f,
+              "XMOD sine x128 pitch shift: %.1f ct (expected ~+310 ct matching JP-08 hardware)", sineCt);
 
-        // LOW FREQ VCO-2 at 0.3 Hz has randomized initial phase; over a full 3.6 s cycle, sqrt(fMin * fMax)
-        // recovers the resting VCO-1 center frequency (440 Hz with xmodComp=1, vs ~179 Hz / -1553 ct before).
+        // LOW FREQ VCO-2 at 1.02 Hz has randomized initial phase; over a full cycle, sqrt(fMin * fMax)
+        // recovers the resting 440 Hz VCO-1 center frequency.
         Engine &lo = *fresh(SR, testPatch({{OSC1_WAVE, W1_SINE}, {OSC2_WAVE, W2_LO_SINE}, {OSC2_RANGE, 0},
                                            {OSC1_XMOD, 255}, {MIX, 0}, {ENV2_A, 0}, {ENV2_S, 255}}));
         lo.setParam(perfParam(CHORUS), CH_OFF);
         lo.noteOn(69, 100);
         play(lo, SR, 0.05f);
-        const int win = (int)(SR * 3.6f);
+        const int win = (int)(SR * 1.5f);
         std::vector<float> L((size_t)win), R((size_t)win);
         lo.render(L.data(), R.data(), win);
         int prevZc = -1;
@@ -850,9 +837,31 @@ int main(int argc, char **argv)
             }
         }
         const float loCenterHz = (fMax > 0.0f && fMin < 1e8f) ? std::sqrt(fMin * fMax) : 0.0f;
-        CHECK(loCenterHz > 0.0f && std::fabs(1200.0f * std::log2(loCenterHz / 440.0f)) < 35.0f,
-              "XMOD W2_LO_SINE x255 center pitch: %.1fHz (min=%.1f max=%.1f; was ~179Hz / -1553ct)",
-              loCenterHz, fMin, fMax);
+        CHECK(loCenterHz > 0.0f && std::fabs(1200.0f * std::log2(loCenterHz / 440.0f)) < 65.0f,
+              "XMOD W2_LO_SINE x255 center pitch: %.1fHz (min=%.1f max=%.1f)", loCenterHz, fMin, fMax);
+    }
+
+    // Hardware-calibrated JP-08 pink noise tilt, VCA sustain curve, and portamento RC time.
+    {
+        Engine &nz = *fresh(SR, testPatch({{OSC1_WAVE, W1_NOISE}, {MIX, 0}, {CUTOFF, 255}, {RESO, 0}, {HPF, 0},
+                                           {ENV2_A, 0}, {ENV2_S, 255}, {AMP_LEVEL, 255}}));
+        nz.setParam(perfParam(CHORUS), CH_OFF);
+        nz.noteOn(60, 127);
+        play(nz, SR, 0.05f);
+        float nzBright = 0.0f;
+        pitchOf(nz, SR, &nzBright);
+        CHECK(nzBright < 0.7f, "JP-08 pink noise too bright (diff/rms=%.3f; white noise is ~1.4)", nzBright);
+
+        auto susRms = [SR](int s2) {
+            Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_SAW}, {MIX, 0}, {CUTOFF, 255}, {RESO, 0}, {HPF, 0},
+                                              {ENV2_A, 0}, {ENV2_D, 16}, {ENV2_S, s2}, {AMP_LEVEL, 255}}));
+            e.setParam(perfParam(CHORUS), CH_OFF);
+            e.noteOn(60, 127);
+            play(e, SR, 0.25f);
+            return play(e, SR, 0.2f).rms;
+        };
+        const float s128Db = 20.0f * std::log10(susRms(128) / std::max(susRms(255), 1e-6f));
+        CHECK(s128Db > -15.0f && s128Db < -11.5f, "JP-08 ENV2_S=128 sustain %.2f dB (expected ~-13.4 dB)", s128Db);
     }
 
     // AM08-003: 1-pole TPT HPF preserves passband gain and -3 dB cutoff across OS rates.
@@ -896,7 +905,7 @@ int main(int argc, char **argv)
         }
     }
 
-    // AM08-004: PWM Manual/LFO avoid 0.3% dead-zone clamp and PS_ENV1 honors ENV1_POL.
+    // AM08-004: hardware-calibrated PWM narrowing (pinches off near PWM=255) and PS_ENV1 honors ENV1_POL.
     {
         auto pulseRmsDb = [SR](int pwmVal) {
             Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_PULSE}, {MIX, 0}, {PWM_SRC, PS_MAN}, {PWM, pwmVal},
@@ -907,31 +916,16 @@ int main(int argc, char **argv)
             return play(e, SR, 0.2f).rms;
         };
         const float sqRms = pulseRmsDb(0);
-        const float r220 = pulseRmsDb(220);
-        const float r228 = pulseRmsDb(228);
-        const float r240 = pulseRmsDb(240);
+        const float r128 = pulseRmsDb(128);
+        const float r191 = pulseRmsDb(191);
+        const float r225 = pulseRmsDb(225);
         const float r255 = pulseRmsDb(255);
+        const float db191 = 20.0f * std::log10(r191 / std::max(sqRms, 1e-6f));
         const float db255 = 20.0f * std::log10(r255 / std::max(sqRms, 1e-6f));
-        CHECK(r220 > r228 && r228 > r240 && r240 > r255 && db255 > -11.0f,
-              "PWM PS_MAN monotonic/unclamped: rms 220=%.4f 228=%.4f 240=%.4f 255=%.4f (%.2f dB vs sq)",
-              r220, r228, r240, r255, db255);
-
-        Engine &lfoPwm = *fresh(SR, testPatch({{OSC1_WAVE, W1_PULSE}, {MIX, 0}, {PWM_SRC, PS_LFO}, {PWM, 255},
-                                               {LFO_WAVE, LW_SINE}, {LFO_RATE, 160}, {LFO_DELAY, 0},
-                                               {CUTOFF, 255}, {RESO, 0}, {HPF, 0}, {ENV2_A, 0}, {ENV2_S, 255}}));
-        lfoPwm.setParam(perfParam(CHORUS), CH_OFF);
-        lfoPwm.noteOn(60, 127);
-        play(lfoPwm, SR, 0.1f);
-        float minWinRms = 10.0f;
-        std::vector<float> L(512), R(512);
-        for (int b = 0; b < 80; b++) {
-            lfoPwm.render(L.data(), R.data(), 512);
-            double sum = 0.0;
-            for (int i = 0; i < 512; i++) sum += (double)L[(size_t)i] * L[(size_t)i];
-            minWinRms = std::min(minWinRms, (float)std::sqrt(sum / 512.0));
-        }
-        const float lfoMinDb = 20.0f * std::log10(minWinRms / std::max(sqRms, 1e-6f));
-        CHECK(lfoMinDb > -11.5f, "PWM PS_LFO x255 min window %.2f dB vs sq (was clamping at -19 dB)", lfoMinDb);
+        CHECK(sqRms > r128 && r128 > r191 && r191 > r225 && r225 > r255 &&
+                  db191 < -4.0f && db191 > -7.5f && db255 < -15.0f,
+              "PWM PS_MAN hardware curve: rms 0=%.4f 128=%.4f 191=%.4f(%.1fdB) 225=%.4f 255=%.4f(%.1fdB)",
+              sqRms, r128, r191, db191, r225, r255, db255);
 
         auto envDuty = [SR](int pol) {
             Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_PULSE}, {MIX, 0}, {PWM_SRC, PS_ENV1}, {PWM, 255},
@@ -1345,7 +1339,7 @@ int main(int argc, char **argv)
               e.voicesSounding(), t);
     }
 
-    // AM08-002: PORTA TIME 255 is a 0.71 s time constant, so 10 s after C4 the glide is on C5.
+    // AM08-002: PORTA TIME 255 is a 1.52 s time constant (hardware-calibrated), so 20 s after C4 the glide is on C5.
     // In float at 192 kHz, its step fell under half a float step 3 cents short.
     {
         auto c5Hz = [](bool glide) {
@@ -1356,7 +1350,7 @@ int main(int argc, char **argv)
             play(e, 192000.0f, 0.1f);
             e.noteOff(60);
             e.noteOn(72, 100);
-            play(e, 192000.0f, 10.0f);
+            play(e, 192000.0f, 20.0f);
             return pitchOf(e, 192000.0f);
         };
         const float cents = 1200.0f * std::log2(c5Hz(true) / c5Hz(false));

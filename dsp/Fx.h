@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (FAKE5), AM-08 changes Alan Marcero */
-// Estimates, not measured on hardware: the JUNO and CE-1 chorus rates and depths, and the JP-08's delay times.
-// The JUNO values are the JUNO-60's published circuit values; the JUNO-106 uses the same circuit.
+// The JUNO and CE-1 chorus rates and depths are published circuit values; JP-08 delay times/feedback are hardware-measured.
 #pragma once
 #include "Dsp.h"
 #include "Params.h"
@@ -170,14 +169,18 @@ public:
         tailSamples = 0;
     }
     bool hasTail() const { return tailSamples > 0; }
-    // level, time and feedback: the JP-08's 0..15 steps.
+    // level, time and feedback: the JP-08's 0..15 steps (hardware-measured times and feedback law).
     void process(const float *x, float *L, float *R, int n, int level, int time, int feedback, bool hasSend = true)
     {
-        const float target = 0.02f * std::pow(45.0f, (float)time / 15.0f) * sr;   // 20 ms to 0.9 s
+        static constexpr float DELAY_TIME_SEC[16] = {
+            0.020f, 0.024f, 0.032f, 0.036f, 0.048f, 0.060f, 0.076f, 0.098f,
+            0.124f, 0.160f, 0.204f, 0.258f, 0.338f, 0.442f, 0.573f, 0.718f,
+        };
+        const float target = DELAY_TIME_SEC[std::clamp(time, 0, 15)] * sr;
         if (timeNow < 0.0f)
             timeNow = target;
         const float lv = hasSend ? (float)(level * level) / 225.0f : 0.0f;
-        const float fb = 0.85f * (float)feedback / 15.0f;
+        const float fb = 0.923f * (float)std::clamp(feedback, 0, 15) / 15.0f;
         if (fbNow < 0.0f)
             fbNow = fb;
         bool active = false;

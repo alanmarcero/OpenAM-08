@@ -64,8 +64,8 @@ namespace
 {
 // The JP-08's curves, from measured tables (Emil Norrmann, MIT, bq_jp08_tables.h).
 // Times are time constants in seconds.
-// ATTACK stops growing at 1.31 s from about 192, the JP-08's attack floor.
-const float T_ATTACK[33] = {0.00064932f, 0.0011516f, 0.0019551f, 0.0031996f, 0.0050739f, 0.0078269f, 0.011781f,
+// ATTACK stops growing at 1.31 s from about 192, the JP-08's attack floor (0 -> ~4 ms t10-90).
+const float T_ATTACK[33] = {0.0018f, 0.0022f, 0.0028f, 0.0036f, 0.0050739f, 0.0078269f, 0.011781f,
                           0.017348f, 0.025042f, 0.035497f, 0.049481f, 0.067905f, 0.091833f, 0.12248f, 0.16119f,
                           0.20941f, 0.26866f, 0.3404f, 0.42598f, 0.52653f, 0.64275f, 0.77487f, 0.92246f, 1.0844f,
                           1.2589f, 1.314f, 1.314f, 1.314f, 1.314f, 1.314f, 1.314f, 1.314f, 1.314f};
@@ -129,7 +129,7 @@ inline float poly(const float *c, int v)
 }
 
 // log2(Hz) of the JP-08's cutoff over octave units -3..11, in 1/16 steps.
-// The law includes the warp of the JP-08's 44.1 kHz filter.
+// Floor 20 Hz and open-filter blend to 26 kHz above u = 10 match JP-08 hardware across CC 74 = 0..127.
 constexpr int CUT_N = 16 * 15 + 2;
 const float *cutoffTable()
 {
@@ -138,7 +138,10 @@ const float *cutoffTable()
         for (int i = 0; i < CUT_N; i++) {
             const double u = std::min(-3.0 + i / 16.0, 11.0);
             const double tw = std::tan(std::exp(0.6931472 * u - 3.292449) * 0.007836163);
-            out[(size_t)i] = (float)std::log2(44100.0 / 3.14159265358979 * std::atan(2.0 * tw / (1.0 - tw)));
+            const double hzAtan = 44100.0 / 3.14159265358979 * std::atan(2.0 * tw / (1.0 - tw));
+            const double openBlend = std::clamp((u - 10.0) / 0.8, 0.0, 1.0);
+            const double hz = std::max(20.0, hzAtan + openBlend * openBlend * (26000.0 - hzAtan));
+            out[(size_t)i] = (float)std::log2(hz);
         }
         return out;
     }();
@@ -146,7 +149,13 @@ const float *cutoffTable()
 }
 
 enum { K_LINE = 1000, K_STACK = 2000 };      // the arpeggiator or sequencer key; the SOLO and UNISON key
-constexpr float VOICE_GAIN = 0.5f, DRIVE = 0.5f, RES_MAX = 4.45f;
+constexpr float VOICE_GAIN = 0.8333333f, DRIVE = 0.30f, RES_MAX = 4.038f;
+constexpr float SQRT2 = 1.41421356f;
+// Hardware-measured 16-step JP-08 delay wet send (includes Chorus's 0.8x dry scaling).
+constexpr float DELAY_SEND[16] = {
+    0.0f,    0.0257f, 0.0360f, 0.0496f, 0.0675f, 0.0904f, 0.1192f, 0.1548f,
+    0.1981f, 0.2496f, 0.3098f, 0.3787f, 0.4560f, 0.5407f, 0.6315f, 0.7265f,
+};
 const float ARP_STEPS_PER_BEAT[NARPRATE] = {1, 2, 3, 4, 6, 8};
 const float SEQ_STEPS_PER_BEAT[NSEQSCALE] = {8, 4, 3, 6};
 
@@ -168,25 +177,12 @@ float uniPan(int idx, int count)
     return uniNorm(idx, count) * ((mirror & 1) ? -1.0f : 1.0f);
 }
 
-float uniGain(int count)
+// Unity per voice up to 4-voice mono unison (matching JP-08 hardware), then 1/sqrt(N) above 4.
+float uniGain(int count, bool poly)
 {
     if (count <= 1)
         return 1.0f;
-    return 1.0f / std::sqrt((float)count);
-}
-
-// Mean exponential FM ratio E[exp(xu * o2)] for audio-rate VCO-2 waveforms (1.0 in LOW FREQ mode).
-float calcXmodComp(bool low, int w2, float xu, float pw, float dc)
-{
-    if (low || xu < 1e-4f)
-        return 1.0f;
-    if (w2 == W2_SINE) {
-        const float xu2 = 0.25f * xu * xu;
-        return 1.0f + xu2 * (1.0f + xu2 * (0.25f + xu2 * (1.0f / 36.0f + xu2 * (1.0f / 576.0f))));
-    }
-    if (w2 == W2_SAW)
-        return std::sinh(xu) / xu;
-    return pw * std::exp(xu * (1.0f - dc)) + (1.0f - pw) * std::exp(xu * (-1.0f - dc));
+    return minf(1.0f, (poly ? SQRT2 : 2.0f) / std::sqrt((float)count));
 }
 } // namespace
 
@@ -908,13 +904,14 @@ void Engine::startVoice(Voice &v, int part, int key, int note, int vel, int uniI
     v.pitch = glide ? from : (float)note;
     v.glide = 0.0f;
     if (glide)
-        v.glide = (float)coefOf(knotsLut<T_PORTA, true>(P[partParam(part, PORTA_TIME)]), sr / (float)CH);
+        v.glide = (float)coefOf(knotsLut<T_PORTA, true>(P[partParam(part, PORTA_TIME)]) * 2.14, sr / (float)CH);
     v.used = true;
     if (cont)                                    // legato: keep the envelopes running
         return;
     v.age = ++ageN;
     if (v.st2 == ES_IDLE) {
         v.env1 = v.env2 = 0.0f;
+        v.nzLp = v.nzLp2 = 0.0f;
         v.hpLow = 0.0f;
         v.body = {};
         v.smInit = false;                        // a silent voice skips the ramp
@@ -989,6 +986,7 @@ void Engine::panic()
         v.uniCount = 1;
         v.groupId = 0;
         v.fade = 1.0f;
+        v.nzLp = v.nzLp2 = 0.0f;
         v.hpLow = 0.0f;
         v.f[0] = v.f[1] = v.f[2] = v.f[3] = v.y4 = 0.0f;
         v.os1 = {};
@@ -1282,10 +1280,9 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const float tune2 = (float)(Q[OSC2_TUNE] - 128) * (0.6f / 127.5f);
     const float hz1 = tuneHz * fexp2((base + differential + 12.0f * (float)(Q[OSC1_RANGE] - 3) + (to1 ? lfoSemis : 0.0f) - 69.0f) / 12.0f);
     const bool low = Q[OSC2_WAVE] >= W2_LO_SINE;
-    // LOW FREQ: VCO-2 runs at 0.3 to 9.6 Hz over RANGE, without key follow.
-    // An estimate; the JP-08's low range is not measured.
+    // Hardware-measured JP-08 LOW FREQ range: 1.02 Hz at -36 st up to ~32.6 Hz at +24 st, without key follow.
     const float semis2 = (float)osc2Semitones(Q[OSC2_RANGE]) + tune2 + (to2 ? lfoSemis : 0.0f);
-    const float hz2 = (low ? 0.3f : tuneHz) * fexp2((low ? semis2 + 36.0f : base - differential + semis2 - 69.0f) / 12.0f);
+    const float hz2 = (low ? 1.02f : tuneHz) * fexp2((low ? semis2 + 36.0f : base - differential + semis2 - 69.0f) / 12.0f);
     // A voice keeps its oversampling until its next note, so a QUALITY switch does not glitch it.
     if (!v.smInit) {
         v.os = qualityOverride > 0 ? qualityOverride : (P[perfParam(QUALITY)] ? 4 : 2); // for the VCOs and VCF: HIGH 4x, ECO 2x
@@ -1301,32 +1298,36 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const float res = ps.resS * (1.0f + 0.012f * trim(3));
     const float atExpr = maxf(chPressureV, maxf(v.polyAt, mpeOn ? v.mpePress : 0.0f));
     const float slideExpr = mpeOn ? v.mpeSlide : 0.0f;
-    const float uBase = ps.cutS + 0.1666f + minf((1.0f - res) * 0.5f, 0.075f) +
+    const float uBase = ps.cutS + 0.105f + minf((1.0f - res) * 0.5f, 0.075f) +
                         1.2f * (float)Q[KEY_FOLLOW] * (1.0f / 255.0f) * (key - 60.0f) / 12.0f +
                         ps.fltLfoS * lfo + atExpr * 1.6f + slideExpr * 2.2f;
     const bool fromEnv1 = Q[ENV_MOD_SRC] == ES_ENV1;
     const float envOct = ps.envS * (fromEnv1 ? pol1 : 1.0f);
 
+    // Hardware-measured JP-08 relative waveform levels (vs Saw = 1.0): Sine 0.854, Pulse/Square 1.063.
+    const int w1 = Q[OSC1_WAVE], w2 = Q[OSC2_WAVE] % 3;
+    static constexpr float W1_GAIN[NOSC1WAVE] = {0.854f, 1.0f, 1.0f, 1.063f, 1.063f, 1.0f};
+    static constexpr float W2_GAIN[3] = {0.854f, 1.0f, 1.063f};
+
     // Per-chunk targets, ramped across the chunk to avoid zipper noise.
     float tgt[NSM];
     tgt[SM_INC1] = minf(hz1 / fos, 0.45f);
     tgt[SM_INC2] = minf(hz2 / fos, 0.45f);
-    tgt[SM_G1] = ps.mix1S;
-    tgt[SM_G2] = ps.mix2S;
+    tgt[SM_G1] = ps.mix1S * W1_GAIN[w1];
+    tgt[SM_G2] = ps.mix2S * W2_GAIN[w2];
     tgt[SM_U] = uBase + 0.022f * trim(4);
-    tgt[SM_K] = RES_MAX * std::pow(res, 1.25f);
-    tgt[SM_COMP] = 1.0f + res;                   // makes up part of the resonance's level loss, as the JP-08 does
+    tgt[SM_K] = RES_MAX * std::pow(res, 1.088f);
+    tgt[SM_COMP] = 1.0f + 0.621f * res;          // matches JP-08 passband drop vs resonance (-9.6 dB at max res)
     tgt[SM_SLOPE] = ps.slopeS;                   // the 12 dB output's share, so a SLOPE change crossfades the outputs
     const float hpG = std::tan(minf(PI * ps.hpfS / fos, 1.414f));
     tgt[SM_HPF] = hpG / (1.0f + hpG);
     const int src = Q[PWM_SRC];
-    const float pwmScale = src == PS_ENV1 ? 1.2f : 1.0f;
-    tgt[SM_PWM] = pwmScale * (float)Q[PWM] * (1.0f / 255.0f) * (src == PS_LFO ? 0.5f + 0.5f * lfo : 1.0f);
+    tgt[SM_PWM] = 1.19f * (float)Q[PWM] * (1.0f / 255.0f) * (src == PS_LFO ? 0.5f + 0.5f * lfo : 1.0f);
     const float trem = ps.tremS;
     tgt[SM_LEVEL] = ps.ampS * (1.0f - trem * 0.5f * (1.0f - ps.lfoOut)) * v.vel *
-                    uniGain(v.uniCount) * (1.0f + 0.046f * trim(5));
+                    uniGain(v.uniCount, P[perfParam(UNISON_POLY)] != 0) * (1.0f + 0.046f * trim(5));
     if (analog)
-        tgt[SM_PWM] = clampf(tgt[SM_PWM] + 0.01f * trim(6), 0.0f, 1.0f);
+        tgt[SM_PWM] = clampf(tgt[SM_PWM] + 0.01f * trim(6), 0.0f, 1.2f);
     const float placement = analog ? openam_unison::pan(v.uniIdx, v.uniCount) : uniPan(v.uniIdx, v.uniCount);
     const float uPan = placement * (float)P[perfParam(UNISON_SPREAD)] * 0.01f;
     const float pan = analog ? uPan + (placement - uPan) * stereoVoiceSpread
@@ -1342,7 +1343,8 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const float f2 = (kf == KF_ENV2 || kf == KF_BOTH ? follow : 1.0f) * (1.0f + 0.035f * trim(8));
     const double kA1 = coefOf(knotsLut<T_ATTACK, true>(Q[ENV1_A]) * f1, sr), kA2 = coefOf(knotsLut<T_ATTACK, true>(Q[ENV2_A]) * f2, sr);
     const double kD1 = coefOf(knotsLut<T_DECAY, true>(Q[ENV1_D]) * f1, sr), kD2 = coefOf(knotsLut<T_DECAY, true>(Q[ENV2_D]) * f2, sr);
-    const double kR1 = coefOf(knotsLut<T_RELEASE, true>(Q[ENV1_R]) * f1, sr), kR2 = coefOf(knotsLut<T_RELEASE, true>(Q[ENV2_R]) * f2, sr);
+    const double kR1 = coefOf(knotsLut<T_RELEASE, true>(Q[ENV1_R]) * 0.90 * f1, sr);
+    const double kR2 = coefOf(knotsLut<T_RELEASE, true>(Q[ENV2_R]) * 0.90 * f2, sr);
     // The JP-08's SUSTAIN curve: square below 25, linear above. The decay aims at 0.87 of it.
     const int s1 = Q[ENV1_S], s2 = Q[ENV2_S];
     const float S1 = 0.87f * (s1 < 25 ? 0.00016f * (float)(s1 * s1) : (float)s1 / 255.0f);
@@ -1350,7 +1352,6 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const float steal = 1.0f / (0.0045f * sr);
 
     // Noise keeps VCO-1's phase running, for SYNC. The square is a 48.5 % pulse, as on the JP-08.
-    const int w1 = Q[OSC1_WAVE], w2 = Q[OSC2_WAVE] % 3;
     const bool noise1 = w1 == W1_NOISE, sync = Q[OSC2_SYNC] != 0;
     if (analog || std::fabs(v.body.gain) > 1e-5f) {
         const float pitch1 = base + 12.0f * (float)(Q[OSC1_RANGE] - 3) + (to1 ? lfoSemis : 0.0f);
@@ -1361,16 +1362,14 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
                     v.smInit ? 1.0f / (0.004f * sr) : 1.0f);
     }
     const bool shapeBody = v.body.target != 0.0f || std::fabs(v.body.gain) > 1e-5f;
-    const float xmod = 3.035f * (float)Q[OSC1_XMOD] * (1.0f / 255.0f);
-    const float xu = xmod * 0.69314718f;
+    // Uncompensated exponential FM matching JP-08 hardware (+75..+368 ct on Sine across CC 18 = 32..70).
+    const float xmod = 2.84f * (w2 == W2_SINE ? 0.854f : 1.0f) * (float)Q[OSC1_XMOD] * (1.0f / 255.0f);
     const bool pulse1 = w1 == W1_PULSE, pulse2 = w2 == W2_PULSE;
     static const Shape SHAPE1[NOSC1WAVE] = {SH_SINE, SH_TRI, SH_SAW, SH_PULSE, SH_PULSE, SH_SAW};
     static const Shape SHAPE2[3] = {SH_SINE, SH_SAW, SH_PULSE};
     Wave wv1, wv2;
     wv1.set(SHAPE1[w1], 0.485f);
     wv2.set(SHAPE2[w2], 0.485f);
-    float xmodComp = calcXmodComp(low, w2, xu, wv2.pw, wv2.dc);
-    float prevPw2 = wv2.pw;
     const float *cut = cutoffTable();
 
     const float ramp = v.transition.advance(analog ? v.uniCount : 0, dt, !v.smInit);
@@ -1390,11 +1389,13 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     }
 
     const float nzScale = std::sqrt(fos * (1.0f / 176400.0f));
+    const float nzK1 = 1.0f - std::exp(-2.0f * PI * 92.8f / fos);
+    const float nzK2 = 1.0f - std::exp(-2.0f * PI * 6137.4f / fos);
     float lvl = 0.0f;
     for (int s = 0; s < CH; s++) {
         for (int i = 0; i < NSM; i++)
             cur[i] += stp[i];
-        // The JP-08's envelopes: the attack aims at 1.05 and stops at 0.8925.
+        // The JP-08's envelopes: attack aims at 1.05 and stops at 0.8925; release decays exponentially to silence.
         switch (v.st1) {
         case ES_ATT:
             v.env1 = 1.05f - (1.05f - v.env1) * (1.0f - kA1);
@@ -1402,38 +1403,28 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
                 v.st1 = ES_DEC;
             break;
         case ES_DEC: v.env1 += (S1 - v.env1) * kD1; break;
-        case ES_REL: {
-            const float rRail1 = 0.0193f * minf(1.0f, (float)v.env1 * (1.0f / 0.21213203f));
-            v.env1 += (rRail1 - v.env1) * kR1;
-            if (v.env1 < 0.020f)
-                v.env1 = std::max(0.0, v.env1 - 0.020f * kR1);
-            break;
-        }
+        case ES_REL: v.env1 *= (1.0 - kR1); break;
         default: break;
         }
         switch (v.st2) {
         case ES_ATT:
-            v.env2 = 1.05f - (1.05f - v.env2) * (1.0f - kA2);
-            if (v.env2 >= 0.8925f)
+            v.env2 = 1.05 - (1.05 - v.env2) * (1.0 - kA2);
+            if (v.env2 >= 0.8925)
                 v.st2 = ES_DEC;
             break;
         case ES_DEC: v.env2 += (S2 - v.env2) * kD2; break;
-        case ES_REL: {
-            const float rRail2 = 0.0193f * minf(1.0f, (float)v.env2 * (1.0f / 0.21213203f));
-            v.env2 += (rRail2 - v.env2) * kR2;
-            if (v.env2 < 0.020f)
-                v.env2 = std::max(0.0, v.env2 - 0.020f * kR2);
-            if (v.env2 <= 0.015f)
+        case ES_REL:
+            v.env2 *= (1.0 - kR2);
+            if (v.env2 <= 0.007)
                 v.st1 = v.st2 = ES_IDLE;
             break;
-        }
         default: break;
         }
-        const float e1 = (float)(v.env1 * v.env1), e2 = (float)(v.env2 * v.env2);   // the JP-08 uses each envelope's square
-        // The JP-08's VCA curve on ENV-2's square, with a smooth sub-threshold tail below e2 = 0.045.
-        const float rawVca = (e2 >= 0.045f) ? (0.444274f * e2 * e2 * e2 + 0.186188f * e2 - 0.005f)
-                                            : (e2 * e2 * (0.8676148f + 18.23895f * e2));
-        float vca = rawVca * (1.0f / 0.36787f) * cur[SM_LEVEL];
+        const float e1 = (float)v.env1, e2 = (float)v.env2;
+        // Hardware-calibrated JP-08 VCA curve on ENV-2 with C1 cubic tail below e2 = 0.143299.
+        const float rawVca = (e2 >= 0.143299f) ? (0.9037f * e2 * e2 * e2 + 0.2807f * e2 * e2 + 0.2510f * e2 - 0.02590f)
+                                               : (6.284036f * e2 * e2 * e2);
+        float vca = rawVca * (1.0f / 1.064175f) * cur[SM_LEVEL];
         if (v.join < 1.0f) {
             v.join = minf(1.0f, v.join + steal);
             vca *= v.join * v.join * (3.0f - 2.0f * v.join);
@@ -1469,13 +1460,8 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
         const float pw = 0.5f * (0.97f - 0.9f * cur[SM_PWM] * (src == PS_ENV1 ? pol1 * e1 : 1.0f));
         if (pulse1)
             wv1.set(SH_PULSE, pw);
-        if (pulse2) {
+        if (pulse2)
             wv2.set(SH_PULSE, pw);
-            if (!low && xmod > 0.0f && wv2.pw != prevPw2) {
-                prevPw2 = wv2.pw;
-                xmodComp = calcXmodComp(false, w2, xu, wv2.pw, wv2.dc);
-            }
-        }
         // Above 11 octave units the JP-08's cutoff almost stops.
         // G is a tan() prewarp series, accurate for w below about 1.2.
         float uc = cur[SM_U] + envOct * (fromEnv1 ? e1 : e2);
@@ -1500,12 +1486,16 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
             float wd1 = 0.0f, wd2 = 0.0f;
             float i1 = minf(inc1, 0.45f);
             if (xmod > 0.0f)
-                i1 = minf(inc1 * fexp2(xmod * v.o2now) / xmodComp, 0.45f);
+                i1 = minf(inc1 * fexp2(xmod * v.o2now), 0.45f);
             float o1 = v.o1.tick(tab, wv1, i1, -1.0f, wr1, wd1);
             const float o2 = v.o2.tick(tab, wv2, minf(inc2, 0.45f), sync && wr1 ? wd1 : -1.0f, wr2, wd2);
             v.o2now = wv2.at(v.o2.ph);
-            if (noise1)
-                o1 = rndF(v.seed) * nzScale;
+            if (noise1) {
+                const float wn = rndF(v.seed) * nzScale;
+                v.nzLp += nzK1 * (wn - v.nzLp);
+                v.nzLp2 += nzK2 * (wn - v.nzLp2);
+                o1 = 7.12f * v.nzLp + 0.237f * v.nzLp2;
+            }
             const float mix = cur[SM_G1] * o1 + cur[SM_G2] * o2;
             const float hpV = (mix - v.hpLow) * hp;
             const float hpLp = v.hpLow + hpV;
@@ -1575,6 +1565,8 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     for (float &f : v.f)
         f = flushDn(f);
     v.y4 = flushDn(v.y4);
+    v.nzLp = flushDn(v.nzLp);
+    v.nzLp2 = flushDn(v.nzLp2);
     v.hpLow = flushDn(v.hpLow);
     v.os1.flush();
     v.os2.flush();
@@ -1620,7 +1612,7 @@ void Engine::chunk()
     // The part with the higher DELAY LEVEL sets TIME and FEEDBACK.
     const int dl0 = P[partParam(UPPER, DELAY_LEVEL)], dl1 = P[partParam(LOWER, DELAY_LEVEL)];
     const int lead = dl1 > dl0 ? LOWER : UPPER;
-    const float s0 = (float)(dl0 * dl0) / 225.0f, s1 = (float)(dl1 * dl1) / 225.0f;
+    const float s0 = DELAY_SEND[std::clamp(dl0, 0, 15)], s1 = DELAY_SEND[std::clamp(dl1, 0, 15)];
     // DELAY LEVEL glides for 10 ms, so a change does not click.
     const float ks = sendLv[UPPER] < 0.0f ? 1.0f : 1.0f - std::exp(-1.0f / (0.01f * sr));
     for (int i = 0; i < CH; i++) {

@@ -96,6 +96,7 @@ private:
         // Double: in float, a step under half a float step rounds to zero, and the longest times stall.
         double env1 = 0.0, env2 = 0.0;
         uint8_t st1 = ES_IDLE, st2 = ES_IDLE;
+        float nzLp = 0.0f, nzLp2 = 0.0f;
         float hpLow = 0.0f, f[4] = {}, y4 = 0.0f;    // hpLow: the HPF's low-pass state
         float lastWc = -1.0f, lastG = 0.0f;
         HalfBand os1, os2;
