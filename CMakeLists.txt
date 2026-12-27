@@ -108,7 +108,7 @@ if(OPENAM08_SNAPSHOT)
     target_include_directories(OpenAm08Shot PRIVATE dsp src)
     target_compile_definitions(OpenAm08Shot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1
         AM_PATCH_DIR="${CMAKE_CURRENT_SOURCE_DIR}/patches"
-        JucePlugin_Build_Standalone=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+        JucePlugin_Build_Standalone=0 JucePlugin_VersionString="${PLUGIN_VERSION}" JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(OpenAm08Shot PRIVATE OpenAm08Data juce::juce_audio_utils juce::juce_recommended_config_flags)
     if(MSVC)
         target_link_options(OpenAm08Shot PRIVATE /STACK:16777216)

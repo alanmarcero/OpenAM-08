@@ -950,10 +950,15 @@ int main(int argc, char **argv)
         if (auto *amEd = dynamic_cast<Am08Editor *>(ed.get())) {
             juce::TooltipWindow *tw = nullptr;
             suite::SuiteToolbar *tb = nullptr;
+            suite::HoverInfoBar *hb = nullptr;
             for (auto *c : amEd->getChildren()) {
                 if (auto *t = dynamic_cast<juce::TooltipWindow *>(c)) tw = t;
                 if (auto *bar = dynamic_cast<suite::SuiteToolbar *>(c)) tb = bar;
+                if (auto *info = dynamic_cast<suite::HoverInfoBar *>(c)) hb = info;
             }
+            const auto expectedVer = "v" + juce::File(AM_PATCH_DIR).getSiblingFile("VERSION").loadFileAsString().trim();
+            check(hb != nullptr && expectedVer.length() > 1 && hb->versionText() == expectedVer,
+                  ("HoverInfoBar displays plugin version (" + expectedVer + ")").toRawUTF8());
             juce::Component *prevBtn = tb != nullptr ? tb->getChildComponent(0) : nullptr;
             auto es = proc.extendedSettings();
             es.tooltipsEnabled = false;

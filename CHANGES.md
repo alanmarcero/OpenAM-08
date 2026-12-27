@@ -3,6 +3,9 @@
 The newest first. To release a new version: raise the number in VERSION, put its notes here under
 "## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
+## 0.5.11
+- Display the plugin version in the bottom-right corner of the hover info bar, clear of the resize grip and hover text.
+
 ## 0.5.10
 - Prevent Python test harnesses (`python`, `python3*`, `pythonw`) from overwriting `LastSessionState` (`last-state-plugin.bin`), preserving the default 24-voice session state.
 - Brand the embedded factory bank as `Alan M JP-08` in the Patch Browser and `ALAN M PATCHES` in the LCD patch popup menu, renaming the user-patches section header to `USER PATCHES` (shown only when user patches exist).
