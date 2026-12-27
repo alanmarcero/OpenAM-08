@@ -96,7 +96,6 @@ private:
         // Double: in float, a step under half a float step rounds to zero, and the longest times stall.
         double env1 = 0.0, env2 = 0.0;
         uint8_t st1 = ES_IDLE, st2 = ES_IDLE;
-        float nzLp = 0.0f, nzLp2 = 0.0f;
         float hpLow = 0.0f, f[4] = {}, y4 = 0.0f;    // hpLow: the HPF's low-pass state
         float lastWc = -1.0f, lastG = 0.0f;
         HalfBand os1, os2;
@@ -126,13 +125,15 @@ private:
     struct PartState {
         float lfoPh = 0.0f, lfoHeld = 0.0f, lfoOut = 0.0f, lfoFade = 0.0f;   // lfoFade: the DELAY TIME fade-in
         float noisePh = 0.0f, noise = 0.0f;                                  // the NOISE wave's clock and value
+        uint32_t nzSeed = 1u;
+        float nzLp = 0.0f, nzLp2 = 0.0f;                                     // shared VCO-1 noise generator state
         // The smoothed knobs (see chunk()). resS -1 makes the next chunk snap them.
         float cutS = 0.0f, resS = -1.0f, envS = 0.0f, hpfS = 0.0f, ampS = 0.0f, mix1S = 0.0f, mix2S = 0.0f;
         float fltLfoS = 0.0f, tremS = 0.0f, slopeS = 0.0f, pol1S = 1.0f;
         Held held[NKEYS];                            // in press order; see monoHeld()
         int nHeld = 0;
-        int rotate = 0;                              // POLY1's next voice
-        float lastPitch = 60.0f;
+        float lastPitch = -1.0f;
+        float nextPitch = -1.0f;
         int lastVel = 100;
     };
 
@@ -148,6 +149,8 @@ private:
     bool hostPlaying = false;
     double hostPpq = 0.0, hostBpm = 120.0;
     float outL[CH] = {}, outR[CH] = {}, partOutL[NPART][CH] = {}, partOutR[NPART][CH] = {};
+    float partNoise[NPART][CH * 4] = {};
+    int partNoiseOs[NPART] = {4, 4};
     float dryL[CH] = {}, dryR[CH] = {}, send[CH] = {};
     int gpos = CH;
     // The held MIDI keys, in press order.

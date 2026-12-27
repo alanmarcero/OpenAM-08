@@ -857,6 +857,55 @@ int main(int argc, char **argv)
         CHECK(pinkBright < 0.7f && whiteBright > 0.8f && whiteBright > pinkBright && pinkBright > redBright,
               "JP-08 noise color by range: 64'=%.3f 8'=%.3f 2'=%.3f", whiteBright, pinkBright, redBright);
 
+        // Shared global noise generator sums coherently across polyphonic voices (~+9.5 dB for 3 notes, vs +4.8 dB uncorrelated).
+        auto noiseChordRms = [SR](int notes) {
+            Engine &e = *fresh(SR, testPatch({{OSC1_RANGE, 0}, {OSC1_WAVE, W1_NOISE}, {MIX, 0}, {CUTOFF, 255},
+                                              {RESO, 0}, {HPF, 0}, {ENV2_A, 0}, {ENV2_S, 255}, {AMP_LEVEL, 255}}));
+            e.setParam(perfParam(CHORUS), CH_OFF);
+            e.noteOn(48, 100);
+            if (notes >= 2) e.noteOn(52, 100);
+            if (notes >= 3) e.noteOn(55, 100);
+            play(e, SR, 0.05f);
+            return play(e, SR, 0.3f).rms;
+        };
+        const float nz1 = std::max(noiseChordRms(1), 1e-6f);
+        const float nz2Db = 20.0f * std::log10(noiseChordRms(2) / nz1);
+        const float nz3Db = 20.0f * std::log10(noiseChordRms(3) / nz1);
+        CHECK(nz2Db > 4.5f && nz2Db < 6.5f && nz3Db > 7.5f && nz3Db < 10.5f,
+              "shared VCO-1 noise sum: 2-note %+.2f dB, 3-note %+.2f dB", nz2Db, nz3Db);
+
+        // ENV-1 -> VCF C1 diode toe: ENV1_S=50 (Patch 1-5) sits ~0.52 oct above base cutoff, not +1.12 oct linear.
+        auto env1VcfHz = [SR](int s1) {
+            Engine &e = *fresh(SR, testPatch({{OSC1_RANGE, 0}, {OSC1_WAVE, W1_NOISE}, {MIX, 0}, {CUTOFF, 84},
+                                              {RESO, 255}, {HPF, 0}, {ENV_MOD, 255}, {ENV_MOD_SRC, ES_ENV1},
+                                              {ENV1_A, 0}, {ENV1_D, 0}, {ENV1_S, s1}, {ENV2_A, 0}, {ENV2_S, 255}}));
+            e.setParam(perfParam(CHORUS), CH_OFF);
+            e.noteOn(60, 100);
+            play(e, SR, 0.12f);
+            return pitchOf(e, SR);
+        };
+        const float hz0 = env1VcfHz(0), hz50 = env1VcfHz(50), hz255 = env1VcfHz(255);
+        const float frac50 = std::log2(hz50 / std::max(hz0, 1.0f)) / std::log2(hz255 / std::max(hz0, 1.0f));
+        CHECK(frac50 > 0.06f && frac50 < 0.13f, "ENV1_S=50 VCF fraction: %.3f (want ~0.092, was 0.197)", frac50);
+
+        // POLY1 portamento: first note has no phantom C4 swoop; returning to V0 keeps V0's pitch (per-voice glide).
+        Engine &po = *fresh(SR, testPatch({{OSC1_WAVE, W1_SINE}, {MIX, 0}, {ASSIGN, AS_POLY1}, {PORTA_SW, 1},
+                                           {PORTA_TIME, 128}, {ENV2_A, 0}, {ENV2_S, 255}, {ENV2_R, 10}}));
+        po.setVintageDriftScale(0.0f);
+        po.setParam(perfParam(CHORUS), CH_OFF);
+        po.noteOn(48, 100);
+        const float firstHz = pitchOf(po, SR);
+        po.noteOn(55, 100);
+        po.noteOff(48);
+        play(po, SR, 0.5f);
+        po.noteOff(55);
+        play(po, SR, 0.15f);
+        po.noteOn(48, 100);
+        const float reC3Hz = pitchOf(po, SR);
+        CHECK(std::fabs(1200.0f * std::log2(firstHz / 130.8128f)) < 5.0f &&
+                  std::fabs(1200.0f * std::log2(reC3Hz / 130.8128f)) < 5.0f,
+              "POLY1 portamento: first=%.1f Hz, V0 return C3=%.1f Hz (want 130.8 Hz)", firstHz, reC3Hz);
+
         // VCO-2 hard sync is inactive when VCO-1 is NOISE (matches JP-08 hardware on Patch 2-3 / 3-2 / 3-3).
         auto vco2Hz = [SR](int w1, int syncOn) {
             Engine &e = *fresh(SR, testPatch({{OSC1_RANGE, 3}, {OSC1_WAVE, w1}, {OSC2_SYNC, syncOn}, {OSC2_RANGE, 200},
@@ -873,7 +922,7 @@ int main(int argc, char **argv)
                   std::fabs(1200.0f * std::log2(sawSyncHz / freeHz)) > 50.0f,
               "VCO-2 sync with VCO-1=NOISE: free=%.1f noiseSync=%.1f sawSync=%.1f Hz", freeHz, noiseSyncHz, sawSyncHz);
 
-        // VCO-2 Fine Tune: 0-cent deadband across 120..136 and 0.5 ct/step outside.
+        // VCO-2 Fine Tune: symmetric 0-cent deadband across 120..135 and 0.5 ct/step outside (-60..+60 ct).
         auto tuneCt = [SR](int tuneVal) {
             Engine &e = *fresh(SR, testPatch({{OSC2_WAVE, W2_SINE}, {OSC2_RANGE, 165}, {OSC2_TUNE, tuneVal},
                                               {MIX, 255}, {CUTOFF, 255}, {ENV2_A, 0}, {ENV2_S, 255}}));
@@ -883,10 +932,10 @@ int main(int argc, char **argv)
             play(e, SR, 0.1f);
             return 1200.0f * std::log2(pitchOf(e, SR) / 523.2511f);
         };
-        const float ct120 = tuneCt(120), ct136 = tuneCt(136), ct114 = tuneCt(114), ct0 = tuneCt(0);
-        CHECK(std::fabs(ct120) < 1.5f && std::fabs(ct136) < 1.5f && std::fabs(ct114 - (-3.0f)) < 1.5f &&
-                  std::fabs(ct0 - (-60.0f)) < 1.5f,
-              "VCO-2 tune curve: 120=%.2f 136=%.2f 114=%.2f 0=%.2f ct", ct120, ct136, ct114, ct0);
+        const float ct120 = tuneCt(120), ct135 = tuneCt(135), ct114 = tuneCt(114), ct142 = tuneCt(142), ct0 = tuneCt(0);
+        CHECK(std::fabs(ct120) < 1.5f && std::fabs(ct135) < 1.5f && std::fabs(ct114 - (-3.0f)) < 1.5f &&
+                  std::fabs(ct142 - 3.5f) < 1.5f && std::fabs(ct0 - (-60.0f)) < 1.5f,
+              "VCO-2 tune curve: 120=%.2f 135=%.2f 114=%.2f 142=%.2f 0=%.2f ct", ct120, ct135, ct114, ct142, ct0);
 
         auto susRms = [SR](int s2) {
             Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_SAW}, {MIX, 0}, {CUTOFF, 255}, {RESO, 0}, {HPF, 0},
