@@ -3,6 +3,10 @@
 The newest first. To release a new version: raise the number in VERSION, put its notes here under
 "## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
+## 0.5.10
+- Prevent Python test harnesses (`python`, `python3*`, `pythonw`) from overwriting `LastSessionState` (`last-state-plugin.bin`), preserving the default 24-voice session state.
+- Brand the embedded factory bank as `Alan M JP-08` in the Patch Browser and `ALAN M PATCHES` in the LCD patch popup menu, renaming the user-patches section header to `USER PATCHES` (shown only when user patches exist).
+
 ## 0.5.9
 - Hardware-calibrated the voice engine against physical JP-08 measurements across all 64 factory patches, envelopes, filters, portamento, unison, and effects.
 - Envelopes, VCF, and VCA: calibrated linear ENV-1/ENV-2 curves, hardware-fitted C1 VCA curve, VCF ENV-1 diode toe with 0.856x decay scaling, 4 ms fast attack floor, 20 Hz to 26 kHz cutoff range, ladder drive/resonance passband compensation, and 1.19x PWM narrowing.

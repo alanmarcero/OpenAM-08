@@ -1176,6 +1176,7 @@ void Panel::patchMenu(juce::Rectangle<int> screen)
 {
     juce::PopupMenu m;
     const int cur = proc.partProgram(proc.editPart.load());
+    m.addSectionHeader("ALAN M PATCHES");
     for (int b = 0; b < 8; b++) {
         juce::PopupMenu sub;
         for (int k = 0; k < 8; k++)
@@ -1197,7 +1198,7 @@ void Panel::patchMenu(juce::Rectangle<int> screen)
     }
     if (!folders.empty() || loose.getNumItems() > 0) {
         m.addSeparator();
-        m.addSectionHeader("YOUR PATCHES");
+        m.addSectionHeader("USER PATCHES");
         for (auto &f : folders)
             m.addSubMenu(f.first, f.second);
         m.addSubMenu("PATCHES", loose, loose.getNumItems() > 0);

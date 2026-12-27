@@ -616,7 +616,7 @@ void Am08Processor::refreshPatchBanks()
     std::vector<suite::BankRecord> banks;
     suite::BankRecord factoryBank;
     factoryBank.id = "factory";
-    factoryBank.name = "JP-08 Factory";
+    factoryBank.name = "Alan M JP-08";
     factoryBank.kind = suite::BankKind::Factory;
     factoryBank.readOnly = true;
     factoryBank.originalIndex = 0;

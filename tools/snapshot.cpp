@@ -1058,6 +1058,8 @@ int main(int argc, char **argv)
                 if (b.name.endsWith(")"))
                     noDupCountInName = false;
             check(noDupCountInName, "Factory bank name omits redundant count suffix so PatchBrowserComponent never renders (64) (64)");
+            check(!proc.patchManager().banks().empty() && proc.patchManager().banks()[0].name == "Alan M JP-08",
+                  "Factory bank is branded Alan M JP-08");
 
             // Reset to Default clears active MIDI CC override even when host parameter already equals getDefaultValue().
             const int uCutIdx = am::partParam(am::UPPER, am::CUTOFF);
@@ -1125,8 +1127,12 @@ int main(int argc, char **argv)
     check(suite::LastSessionState::isPluginHelperProcessName("auvaltool")
               && suite::LastSessionState::isPluginHelperProcessName("pluginval")
               && suite::LastSessionState::isPluginHelperProcessName("vst3plugintesthost")
+              && suite::LastSessionState::isPluginHelperProcessName("python")
+              && suite::LastSessionState::isPluginHelperProcessName("python3")
+              && suite::LastSessionState::isPluginHelperProcessName("python3.12")
+              && suite::LastSessionState::isPluginHelperProcessName("pythonw")
               && !suite::LastSessionState::isPluginHelperProcessName("reaper"),
-          "LastSessionState stays off in auval, pluginval and the VST3 test host");
+          "LastSessionState stays off in auval, pluginval, the VST3 test host and Python test harnesses");
     // SUITE-015: an empty line is the description of a Scala file that has none.
     {
         suite::TuningTable scl;
