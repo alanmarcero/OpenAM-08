@@ -124,7 +124,7 @@ private:
     };
     struct PartState {
         float lfoPh = 0.0f, lfoHeld = 0.0f, lfoOut = 0.0f, lfoFade = 0.0f;   // lfoFade: the DELAY TIME fade-in
-        float noisePh = 0.0f, noise = 0.0f;                                  // the NOISE wave's clock and value
+        float noise = 0.0f;                                                  // smoothed LFO NOISE state
         uint32_t nzSeed = 1u;
         float nzLp = 0.0f, nzLp2 = 0.0f;                                     // shared VCO-1 noise generator state
         // The smoothed knobs (see chunk()). resS -1 makes the next chunk snap them.
@@ -206,8 +206,8 @@ private:
     void poolRange(int part, int &first, int &count) const;
     void partOn(int part, int key, int note, int vel);
     void partOff(int part, int key);
-    const Held *monoHeld(int part) const;            // the held key that SOLO or mono UNISON plays; null when none
-    void monoTo(int part, int note, int vel, bool legato);     // SOLO and mono UNISON: the stack to note; -1 releases it
+    const Held *monoHeld(int part) const;            // the held key that SOLO plays; null when none
+    void monoTo(int part, int note, int vel, bool legato);     // SOLO and single-key UNISON: the stack to note; -1 releases it
     void polyOn(int part, int key, int note, int vel);
     void polyUnisonOn(int part, int key, int note, int vel);
     int freeVoice(int part, int note);

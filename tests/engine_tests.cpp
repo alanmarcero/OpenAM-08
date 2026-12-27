@@ -268,10 +268,25 @@ int main(int argc, char **argv)
             CHECK(e.voicesSounding() == want, "%s: %d voices for a chord of 4", PATCH_PARAMS[ASSIGN].choice[mode],
                   e.voicesSounding());
         }
-        Engine &u = *fresh(SR, testPatch({{ASSIGN, AS_UNISON}}));
-        u.noteOn(60, 100);
+        Engine &u = *fresh(SR, testPatch({{ASSIGN, AS_UNISON}, {OSC1_WAVE, W1_SINE}, {MIX, 0}, {ENV2_R, 20}}));
+        u.noteOn(48, 100);
         play(u, SR, 0.1f);
         CHECK(u.voicesSounding() == 4, "UNISON: %d voices on one key (default 4)", u.voicesSounding());
+        // JP-08 dynamic split UNISON: a 3-note chord divides 4 voices across all 3 keys; releasing keys releases only theirs.
+        u.noteOn(52, 100);
+        u.noteOn(55, 100);
+        play(u, SR, 0.1f);
+        CHECK(u.voicesSounding() == 4, "UNISON split 3-note chord: %d voices (4 wanted)", u.voicesSounding());
+        u.noteOff(48);
+        u.noteOff(52);
+        play(u, SR, 0.5f);
+        const float g3Hz = pitchOf(u, SR);
+        CHECK(u.voicesSounding() == 1 && std::fabs(g3Hz - 196.0f) < 3.0f,
+              "UNISON split after releasing C3+E3: %d voices at %.1f Hz (1 voice at ~196 Hz wanted)",
+              u.voicesSounding(), g3Hz);
+        u.noteOff(55);
+        play(u, SR, 0.5f);
+        CHECK(u.voicesSounding() == 0, "UNISON split after all keys up: %d voices", u.voicesSounding());
         // POLY2: a repeated key gets its own voice back.
         Engine &p2 = *fresh(SR, testPatch({{ASSIGN, AS_POLY2}, {ENV2_R, 200}}));
         p2.noteOn(60, 100);
@@ -1181,6 +1196,44 @@ int main(int argc, char **argv)
         const float at44 = tremolo(44100.0f), r96 = tremolo(96000.0f) / at44, r192 = tremolo(192000.0f) / at44;
         CHECK(std::fabs(r96 - 1.0f) < 0.15f && std::fabs(r192 - 1.0f) < 0.15f,
               "LFO NOISE depth at 96 and 192 kHz: %.2f and %.2f of the 44.1 kHz depth (was 0.73 and 0.53)", r96, r192);
+
+        // JP-08 LFO NOISE is smooth (~25 Hz low-passed) and scales linearly with LFO RATE.
+        auto noiseStats = [SR](int rate, float &stepRatio) {
+            Engine &e = *fresh(SR, testPatch({{LFO_WAVE, LW_NOISE}, {LFO_RATE, rate}, {LFO_DELAY, 0}}));
+            e.noteOn(60, 100);
+            float lBuf[CH], rBuf[CH];
+            double sum2 = 0.0, diff2 = 0.0;
+            float prev = 0.0f;
+            int n = 0;
+            for (int c = 0; c < 3000; c++) {
+                e.render(lBuf, rBuf, CH);
+                const float cur = e.lfoValue(UPPER);
+                if (c >= 300) {
+                    sum2 += (double)cur * cur;
+                    diff2 += (double)(cur - prev) * (cur - prev);
+                    n++;
+                }
+                prev = cur;
+            }
+            const float rms = (float)std::sqrt(sum2 / n);
+            stepRatio = (float)std::sqrt(diff2 / std::max(sum2, 1e-12));
+            return rms;
+        };
+        float sr0 = 0.0f, sr128 = 0.0f, sr255 = 0.0f;
+        const float rms0 = noiseStats(0, sr0), rms128 = noiseStats(128, sr128), rms255 = noiseStats(255, sr255);
+        CHECK(rms255 > rms128 && rms128 > 5.0f * rms0 && rms255 > 0.10f && rms255 < 0.25f &&
+                  sr0 < 0.5f && sr128 < 0.5f && sr255 < 0.5f,
+              "LFO NOISE rate scaling/smoothness: rms=%.4f/%.4f/%.4f step=%.3f/%.3f/%.3f",
+              rms0, rms128, rms255, sr0, sr128, sr255);
+
+        // JP-08 LFO DELAY quadratic rise: silent early, active by 0.45 s at DELAY 97.
+        Engine &ld = *fresh(SR, testPatch({{LFO_WAVE, LW_SQUARE}, {LFO_RATE, 0}, {LFO_DELAY, 97}}));
+        ld.noteOn(60, 100);
+        play(ld, SR, 0.10f);
+        const float early = ld.lfoValue(UPPER);
+        play(ld, SR, 0.35f);
+        const float mid = ld.lfoValue(UPPER);
+        CHECK(early < 0.01f && mid > 0.10f, "LFO DELAY 97 curve: early=%.4f mid=%.4f", early, mid);
     }
 
     // AM08-011: a CUTOFF or RESO jump does not click.

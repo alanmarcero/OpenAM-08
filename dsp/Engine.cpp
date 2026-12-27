@@ -236,7 +236,7 @@ void Engine::prepare(double sampleRate)
     std::memset(keyVel, 0, sizeof keyVel);
     std::fill(holdKeys, holdKeys + 128, false);
     for (auto &ps : parts) {
-        ps.lfoPh = ps.lfoHeld = ps.lfoOut = ps.lfoFade = ps.noisePh = ps.noise = 0.0f;
+        ps.lfoPh = ps.lfoHeld = ps.lfoOut = ps.lfoFade = ps.noise = 0.0f;
         ps.nzLp = ps.nzLp2 = 0.0f;
         ps.resS = -1.0f;
         ps.nHeld = 0;
@@ -542,9 +542,97 @@ void Engine::partOn(int part, int key, int note, int vel)
         ps.held[ps.nHeld++] = {(int16_t)key, (int8_t)note};
     ps.lastVel = vel;
     const int assign = P[partParam(part, ASSIGN)];
-    if (assign == AS_SOLO || (assign == AS_UNISON && !P[perfParam(UNISON_POLY)])) {
+    if (assign == AS_SOLO) {
         if (monoHeld(part)->key == key)
             monoTo(part, note, vel, legato);
+        return;
+    }
+    if (assign == AS_UNISON && !P[perfParam(UNISON_POLY)]) {
+        if (!legato) {
+            monoTo(part, note, vel, false);
+            return;
+        }
+        // Hardware-measured JP-08 UNISON dynamically splits the unison voice pool across held keys.
+        int first, poolCount;
+        poolRange(part, first, poolCount);
+        if (poolCount == 0)
+            return;
+        const int n = std::min(poolCount, (int)P[perfParam(UNISON_VOICES)]);
+        const int want = std::max(1, n / std::min(ps.nHeld, n));
+        int chosen[MAXV];
+        bool taken[MAXV] = {};
+        int nChosen = 0;
+        for (int i = first; nChosen < want && i < first + n; i++) {
+            if (!V[i].gate && V[i].used && V[i].note == note && !taken[i - first]) {
+                taken[i - first] = true;
+                chosen[nChosen++] = i;
+            }
+        }
+        for (int i = first; nChosen < want && i < first + n; i++) {
+            if (!V[i].gate && V[i].st2 == ES_IDLE && !taken[i - first]) {
+                taken[i - first] = true;
+                chosen[nChosen++] = i;
+            }
+        }
+        while (nChosen < want) {
+            int best = -1;
+            for (int i = first; i < first + n; i++) {
+                if (V[i].gate || taken[i - first])
+                    continue;
+                if (best < 0 || V[i].age < V[best].age)
+                    best = i;
+            }
+            if (best < 0)
+                break;
+            taken[best - first] = true;
+            chosen[nChosen++] = best;
+        }
+        while (nChosen < want) {
+            int best = -1, bestCount = 0;
+            for (int i = first; i < first + n; i++) {
+                if (!V[i].gate || taken[i - first])
+                    continue;
+                int owned = 0;
+                for (int j = first; j < first + n; j++)
+                    if (V[j].gate && !taken[j - first] && V[j].key == V[i].key)
+                        owned++;
+                if (best < 0 || owned > bestCount) {
+                    best = i;
+                    bestCount = owned;
+                    continue;
+                }
+                if (owned == bestCount && (owned > 1 ? i > best : V[i].age < V[best].age))
+                    best = i;
+            }
+            if (best < 0)
+                break;
+            taken[best - first] = true;
+            chosen[nChosen++] = best;
+        }
+        if (nChosen == 0)
+            return;
+        int roles[MAXV];
+        assignRoles(part, note, nChosen, 0, chosen, false, roles);
+        const bool porta = P[partParam(part, PORTA_SW)] != 0;
+        for (int j = 0; j < nChosen; j++)
+            startVoice(V[chosen[j]], part, key, note, vel, roles[j], nChosen, 0, false, porta);
+        // Re-index unison slots on surviving held keys so split chords stay centered and in tune.
+        for (int i = first; i < first + n; i++) {
+            if (!V[i].gate || V[i].key == key)
+                continue;
+            int ord = 0, cnt = 0;
+            for (int j = first; j < first + n; j++) {
+                if (!V[j].gate || V[j].key != V[i].key)
+                    continue;
+                if (j < i)
+                    ord++;
+                cnt++;
+            }
+            V[i].uniIdx = ord;
+            V[i].uniCount = cnt;
+        }
+        ps.lastPitch = (float)note;
+        ps.nextPitch = -1.0f;
         return;
     }
     if (assign == AS_UNISON) {
@@ -562,7 +650,7 @@ void Engine::partOff(int part, int key)
     Held *end = std::remove_if(ps.held, ps.held + ps.nHeld, [key](const Held &h) { return h.key == key; });
     ps.nHeld = (int)(end - ps.held);
     const int assign = P[partParam(part, ASSIGN)];
-    if (assign == AS_SOLO || (assign == AS_UNISON && !P[perfParam(UNISON_POLY)])) {
+    if (assign == AS_SOLO) {
         if (!wasSounding)
             return;
         if (const Held *next = monoHeld(part)) {
@@ -582,14 +670,12 @@ void Engine::partOff(int part, int key)
     }
 }
 
-// SOLO uses low-note priority (Jupiter-8 owner's manual p.12). Mono UNISON plays the last key.
+// SOLO uses low-note priority (Jupiter-8 owner's manual p.12).
 const Engine::Held *Engine::monoHeld(int part) const
 {
     const PartState &ps = parts[part];
     if (ps.nHeld == 0)
         return nullptr;
-    if (P[partParam(part, ASSIGN)] != AS_SOLO)
-        return &ps.held[ps.nHeld - 1];
     return std::min_element(ps.held, ps.held + ps.nHeld, [](const Held &a, const Held &b) { return a.note < b.note; });
 }
 
@@ -601,6 +687,7 @@ void Engine::monoTo(int part, int note, int vel, bool legato)
         return;
     const bool uni = P[partParam(part, ASSIGN)] == AS_UNISON;
     const int n = uni ? std::min(poolCount, (int)P[perfParam(UNISON_VOICES)]) : 1;
+    const int stackKey = uni && parts[part].nHeld > 0 ? parts[part].held[parts[part].nHeld - 1].key : K_STACK;
     const auto &lead = V[first];
     const bool resize = uni && unison.model && legato && note >= 0 && lead.gate
                         && lead.uniCount != n && std::max(n, lead.uniCount) >= 4;
@@ -610,7 +697,7 @@ void Engine::monoTo(int part, int note, int vel, bool legato)
     const bool porta = P[partParam(part, PORTA_SW)] != 0;
     for (int j = 0; j < scan; j++) {
         Voice &v = V[first + j];
-        const bool mine = v.key == K_STACK && v.part == part && v.gate;
+        const bool mine = (uni ? v.key >= 0 : v.key == K_STACK) && v.part == part && v.gate;
         if (j >= n || note < 0) {
             if (mine) {
                 release(v);
@@ -619,7 +706,7 @@ void Engine::monoTo(int part, int note, int vel, bool legato)
             }
             continue;
         }
-        startVoice(v, part, K_STACK, note, vel, roles[j], n, 0, legato && mine, porta);
+        startVoice(v, part, stackKey, note, vel, roles[j], n, 0, legato && mine, porta);
         if (resize && !mine) {
             v.pitch = lead.pitch;
             v.st1 = lead.st1;
@@ -899,8 +986,9 @@ void Engine::assignRoles(int part, int note, int count, int first, const int *in
 
 void Engine::startVoice(Voice &v, int part, int key, int note, int vel, int uniIdx, int uniCount, uint32_t groupId, bool cont, bool glide)
 {
-    const bool poly = P[partParam(part, ASSIGN)] <= AS_POLY2;
-    const bool ownPitch = cont || (poly && v.used);
+    const int assign = P[partParam(part, ASSIGN)];
+    const bool perVoicePitch = assign <= AS_POLY2 || (assign == AS_UNISON && !P[perfParam(UNISON_POLY)]);
+    const bool ownPitch = cont || (perVoicePitch && v.used);
     float from = (float)note;
     if (ownPitch)
         from = (float)v.pitch;
@@ -1238,21 +1326,21 @@ void Engine::lfoChunk(int part)
     case LW_SAW: y = 1.0f - 2.0f * ph; break;
     case LW_SQUARE: y = ph < 0.5f ? 1.0f : -1.0f; break;
     case LW_RANDOM: y = ps.lfoHeld; break;
-    case LW_NOISE:
-        // A new value 2756.25 times a second (every 16 samples at 44.1 kHz), at any sample rate.
-        ps.noisePh += dt * (44100.0f / CH);
-        if (ps.noisePh >= 1.0f) {
-            ps.noisePh -= std::floor(ps.noisePh);
-            ps.noise = rndF(rnd);
-        }
-        y = ps.noise;
+    case LW_NOISE: {
+        // Hardware-measured JP-08 LFO NOISE: smooth ~25 Hz filtered noise scaled linearly by LFO RATE.
+        const float k = 1.0f - std::exp(-2.0f * PI * 25.0f * dt);
+        const float gain = 0.295f * std::sqrt(2.0f / k - 1.0f);
+        ps.noise = flushDn(ps.noise + k * (rndF(rnd) - ps.noise));
+        const float rateScale = 0.065f + 0.935f * (float)Q[LFO_RATE] * (1.0f / 255.0f);
+        y = clampf(ps.noise * gain * rateScale, -1.0f, 1.0f);
         break;
+    }
     default: y = sinTurn(ph);
     }
-    // DELAY TIME: the JP-08's fade-in, flat at zero, then steep.
+    // DELAY TIME: hardware-calibrated JP-08 fade-in, flat at zero, then quadratic rise.
     ps.lfoFade = 1.0f - (1.0f - ps.lfoFade) * std::exp(-dt / knotsLut<T_LFO_DELAY, true>(Q[LFO_DELAY]));
     const float in = maxf(5.0f * ps.lfoFade - 4.0f, 0.0f);
-    ps.lfoOut = y * in * in * in * in;
+    ps.lfoOut = y * in * in;
 }
 
 /* --------------------------------------------------------------- the voice --- */
