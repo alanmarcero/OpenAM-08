@@ -3,6 +3,12 @@
 The newest first. To release a new version: raise the number in VERSION, put its notes here under
 "## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
+## 0.5.9
+- Hardware-calibrated the voice engine against physical JP-08 measurements across all 64 factory patches, envelopes, filters, portamento, unison, and effects.
+- Envelopes, VCF, and VCA: calibrated linear ENV-1/ENV-2 curves, hardware-fitted C1 VCA curve, VCF ENV-1 diode toe with 0.856x decay scaling, 4 ms fast attack floor, 20 Hz to 26 kHz cutoff range, ladder drive/resonance passband compensation, and 1.19x PWM narrowing.
+- Oscillators and noise: added 6-range VCO-1 noise color filtering (`64'` white to `2'` red) from a shared per-part generator, bypassed VCO-2 hard sync when VCO-1 is on NOISE, calibrated relative oscillator levels, uncompensated cross-mod FM, 1.02 Hz VCO-2 LOW FREQ range, and the symmetric `120..135` VCO-2 fine tune center deadband.
+- LFO, portamento, unison, and delay: replaced unfiltered LFO NOISE jumps with smooth rate-scaled 25 Hz noise, calibrated quadratic LFO DELAY fade-in, scaled portamento RC times (`2.14x`) with JP-08 POLY1/POLY2 lowest-silent-voice allocation and per-voice idle glide, added dynamic voice-splitting in default UNISON mode with 4-voice unity gain, and calibrated the 16-step built-in delay.
+
 ## 0.5.8
 - Fixed Drag MIDI pattern export passing ticks-per-quarter-note (`480`) as BPM so exported MIDI clips keep the patch tempo.
 - Direct value entry pre-fills formatted display text and round-trips all 112 integer and dB parameters (`0` on Volume sets `0.0 dB`).
