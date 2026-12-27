@@ -152,7 +152,7 @@ void paramText(int p, int v, char *out, int n)
     case K_INDEX: std::snprintf(out, len, "%d", v + 1); return;
     case K_CT: std::snprintf(out, len, "%d CT", v); return;
     case K_PCT: std::snprintf(out, len, "%d%%", v); return;
-    case K_TUNE2: std::snprintf(out, len, "%+d CENT", (int)((float)(v - 128) * 60.0f / 127.5f)); return;
+    case K_TUNE2: std::snprintf(out, len, "%+d CENT", (std::min(v - 120, 0) + std::max(v - 136, 0)) / 2); return;
     case K_RANGE2: {
         const int s = osc2Semitones(v), oct = (s + 36 + 6) / 12;   // the nearest footage; 0 is 64'
         const int rest = s - (oct - 3) * 12;

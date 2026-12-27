@@ -841,16 +841,52 @@ int main(int argc, char **argv)
               "XMOD W2_LO_SINE x255 center pitch: %.1fHz (min=%.1f max=%.1f)", loCenterHz, fMin, fMax);
     }
 
-    // Hardware-calibrated JP-08 pink noise tilt, VCA sustain curve, and portamento RC time.
+    // Hardware-calibrated JP-08 range-dependent noise color, noise+sync bypass, VCO-2 tune deadband, and VCA sustain curve.
     {
-        Engine &nz = *fresh(SR, testPatch({{OSC1_WAVE, W1_NOISE}, {MIX, 0}, {CUTOFF, 255}, {RESO, 0}, {HPF, 0},
-                                           {ENV2_A, 0}, {ENV2_S, 255}, {AMP_LEVEL, 255}}));
-        nz.setParam(perfParam(CHORUS), CH_OFF);
-        nz.noteOn(60, 127);
-        play(nz, SR, 0.05f);
-        float nzBright = 0.0f;
-        pitchOf(nz, SR, &nzBright);
-        CHECK(nzBright < 0.7f, "JP-08 pink noise too bright (diff/rms=%.3f; white noise is ~1.4)", nzBright);
+        auto noiseBright = [SR](int range) {
+            Engine &nz = *fresh(SR, testPatch({{OSC1_RANGE, range}, {OSC1_WAVE, W1_NOISE}, {MIX, 0}, {CUTOFF, 255},
+                                               {RESO, 0}, {HPF, 0}, {ENV2_A, 0}, {ENV2_S, 255}, {AMP_LEVEL, 255}}));
+            nz.setParam(perfParam(CHORUS), CH_OFF);
+            nz.noteOn(60, 127);
+            play(nz, SR, 0.05f);
+            float b = 0.0f;
+            pitchOf(nz, SR, &b);
+            return b;
+        };
+        const float pinkBright = noiseBright(3), whiteBright = noiseBright(0), redBright = noiseBright(5);
+        CHECK(pinkBright < 0.7f && whiteBright > 0.8f && whiteBright > pinkBright && pinkBright > redBright,
+              "JP-08 noise color by range: 64'=%.3f 8'=%.3f 2'=%.3f", whiteBright, pinkBright, redBright);
+
+        // VCO-2 hard sync is inactive when VCO-1 is NOISE (matches JP-08 hardware on Patch 2-3 / 3-2 / 3-3).
+        auto vco2Hz = [SR](int w1, int syncOn) {
+            Engine &e = *fresh(SR, testPatch({{OSC1_RANGE, 3}, {OSC1_WAVE, w1}, {OSC2_SYNC, syncOn}, {OSC2_RANGE, 200},
+                                              {OSC2_WAVE, W2_SINE}, {MIX, 255}, {CUTOFF, 255}, {RESO, 0}, {HPF, 0},
+                                              {ENV2_A, 0}, {ENV2_S, 255}, {AMP_LEVEL, 255}}));
+            e.setVintageDriftScale(0.0f);
+            e.setParam(perfParam(CHORUS), CH_OFF);
+            e.noteOn(60, 127);
+            play(e, SR, 0.1f);
+            return pitchOf(e, SR);
+        };
+        const float freeHz = vco2Hz(W1_NOISE, 0), noiseSyncHz = vco2Hz(W1_NOISE, 1), sawSyncHz = vco2Hz(W1_SAW, 1);
+        CHECK(std::fabs(1200.0f * std::log2(noiseSyncHz / freeHz)) < 2.0f &&
+                  std::fabs(1200.0f * std::log2(sawSyncHz / freeHz)) > 50.0f,
+              "VCO-2 sync with VCO-1=NOISE: free=%.1f noiseSync=%.1f sawSync=%.1f Hz", freeHz, noiseSyncHz, sawSyncHz);
+
+        // VCO-2 Fine Tune: 0-cent deadband across 120..136 and 0.5 ct/step outside.
+        auto tuneCt = [SR](int tuneVal) {
+            Engine &e = *fresh(SR, testPatch({{OSC2_WAVE, W2_SINE}, {OSC2_RANGE, 165}, {OSC2_TUNE, tuneVal},
+                                              {MIX, 255}, {CUTOFF, 255}, {ENV2_A, 0}, {ENV2_S, 255}}));
+            e.setVintageDriftScale(0.0f);
+            e.setParam(perfParam(CHORUS), CH_OFF);
+            e.noteOn(72, 127);
+            play(e, SR, 0.1f);
+            return 1200.0f * std::log2(pitchOf(e, SR) / 523.2511f);
+        };
+        const float ct120 = tuneCt(120), ct136 = tuneCt(136), ct114 = tuneCt(114), ct0 = tuneCt(0);
+        CHECK(std::fabs(ct120) < 1.5f && std::fabs(ct136) < 1.5f && std::fabs(ct114 - (-3.0f)) < 1.5f &&
+                  std::fabs(ct0 - (-60.0f)) < 1.5f,
+              "VCO-2 tune curve: 120=%.2f 136=%.2f 114=%.2f 0=%.2f ct", ct120, ct136, ct114, ct0);
 
         auto susRms = [SR](int s2) {
             Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_SAW}, {MIX, 0}, {CUTOFF, 255}, {RESO, 0}, {HPF, 0},

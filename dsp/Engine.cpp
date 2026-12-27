@@ -151,6 +151,18 @@ const float *cutoffTable()
 enum { K_LINE = 1000, K_STACK = 2000 };      // the arpeggiator or sequencer key; the SOLO and UNISON key
 constexpr float VOICE_GAIN = 0.8333333f, DRIVE = 0.30f, RES_MAX = 4.038f;
 constexpr float SQRT2 = 1.41421356f;
+// Hardware-measured JP-08 VCO-1 noise color by OSC1 RANGE (64' white -> 8' pink -> 2' red), note-independent.
+struct NoiseSpec {
+    float f1, g1, f2, g2;
+};
+constexpr NoiseSpec NOISE_SPEC[NRANGE] = {
+    { 15.0f,  0.000f, 7186.2f, 0.752f},
+    { 77.3f,  2.453f, 5992.0f, 0.647f},
+    { 77.7f,  5.649f, 5578.6f, 0.474f},
+    {130.0f,  5.913f, 5541.8f, 0.268f},
+    {108.5f,  8.411f, 2584.8f, 0.162f},
+    { 93.8f, 11.643f,  300.0f, 0.061f},
+};
 // Hardware-measured 16-step JP-08 delay wet send (includes Chorus's 0.8x dry scaling).
 constexpr float DELAY_SEND[16] = {
     0.0f,    0.0257f, 0.0360f, 0.0496f, 0.0675f, 0.0904f, 0.1192f, 0.1548f,
@@ -1277,7 +1289,9 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const float pol1 = ps.pol1S;
     const float envSemis = poly(ENV_PITCH_POLY, Q[OSC_ENV_MOD]) * 12.0f * pol1;
     const float tuneHz = (float)P[perfParam(MASTER_TUNE)];
-    const float tune2 = (float)(Q[OSC2_TUNE] - 128) * (0.6f / 127.5f);
+    // Hardware-measured JP-08 VCO-2 fine tune: 0-cent deadband across 120..136, exact 0.5 ct/step outside (-60..+59.5 ct).
+    const int tuneRaw = Q[OSC2_TUNE];
+    const float tune2 = (float)(std::min(tuneRaw - 120, 0) + std::max(tuneRaw - 136, 0)) * 0.005f;
     const float hz1 = tuneHz * fexp2((base + differential + 12.0f * (float)(Q[OSC1_RANGE] - 3) + (to1 ? lfoSemis : 0.0f) - 69.0f) / 12.0f);
     const bool low = Q[OSC2_WAVE] >= W2_LO_SINE;
     // Hardware-measured JP-08 LOW FREQ range: 1.02 Hz at -36 st up to ~32.6 Hz at +24 st, without key follow.
@@ -1351,8 +1365,8 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const float S2 = 0.87f * (s2 < 25 ? 0.00016f * (float)(s2 * s2) : (float)s2 / 255.0f);
     const float steal = 1.0f / (0.0045f * sr);
 
-    // Noise keeps VCO-1's phase running, for SYNC. The square is a 48.5 % pulse, as on the JP-08.
-    const bool noise1 = w1 == W1_NOISE, sync = Q[OSC2_SYNC] != 0;
+    // On JP-08 hardware, VCO-2 hard sync is inactive while VCO-1 is set to NOISE. The square is a 48.5% pulse.
+    const bool noise1 = w1 == W1_NOISE, sync = Q[OSC2_SYNC] != 0 && !noise1;
     if (analog || std::fabs(v.body.gain) > 1e-5f) {
         const float pitch1 = base + 12.0f * (float)(Q[OSC1_RANGE] - 3) + (to1 ? lfoSemis : 0.0f);
         const auto focus = openam_unison::Focus::forPair(pitch1, base + semis2, ps.mix1S, ps.mix2S, unison.body);
@@ -1388,9 +1402,10 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
         v.sm[i] = tgt[i];
     }
 
+    const NoiseSpec &nz = NOISE_SPEC[std::clamp((int)Q[OSC1_RANGE], 0, NRANGE - 1)];
     const float nzScale = std::sqrt(fos * (1.0f / 176400.0f));
-    const float nzK1 = 1.0f - std::exp(-2.0f * PI * 92.8f / fos);
-    const float nzK2 = 1.0f - std::exp(-2.0f * PI * 6137.4f / fos);
+    const float nzK1 = 1.0f - std::exp(-2.0f * PI * nz.f1 / fos);
+    const float nzK2 = 1.0f - std::exp(-2.0f * PI * nz.f2 / fos);
     float lvl = 0.0f;
     for (int s = 0; s < CH; s++) {
         for (int i = 0; i < NSM; i++)
@@ -1494,7 +1509,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
                 const float wn = rndF(v.seed) * nzScale;
                 v.nzLp += nzK1 * (wn - v.nzLp);
                 v.nzLp2 += nzK2 * (wn - v.nzLp2);
-                o1 = 7.12f * v.nzLp + 0.237f * v.nzLp2;
+                o1 = nz.g1 * v.nzLp + nz.g2 * v.nzLp2;
             }
             const float mix = cur[SM_G1] * o1 + cur[SM_G2] * o2;
             const float hpV = (mix - v.hpLow) * hp;
