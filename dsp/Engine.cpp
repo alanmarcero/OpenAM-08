@@ -104,7 +104,7 @@ const float MIX_POLY[6] = {0.000771018f, 1.76463f, -0.549049f, -0.715777f, 0.911
 const float LFO_PITCH_POLY[6] = {-7.13467e-05f, 0.258873f, 0.265047f, 0.338105f, -0.0615137f, 0.199475f};
 const float ENV_PITCH_POLY[6] = {-0.00137948f, 2.89013f, 0.410015f, 0.274752f, -0.272766f, 0.0994411f};
 const float LFO_FILTER_POLY[6] = {0.00489649f, 0.976069f, 2.57881f, -4.44708f, 5.62441f, -2.5011f};
-const float AMP_LFO_DEPTH[NAMPLFO] = {0.0f, 0.11f, 0.21f, 0.79f};
+const float AMP_LFO_DEPTH[NAMPLFO] = {0.0f, 0.11f, 0.21f, 0.985f};
 
 template <const float (&K)[33], bool Log> inline float knotsLut(int v)
 {
@@ -149,7 +149,7 @@ const float *cutoffTable()
 }
 
 enum { K_LINE = 1000, K_STACK = 2000 };      // the arpeggiator or sequencer key; the SOLO and UNISON key
-constexpr float VOICE_GAIN = 0.8333333f, DRIVE = 0.30f, RES_MAX = 4.038f;
+constexpr float VOICE_GAIN = 0.8333333f, DRIVE = 0.30f, RES_MAX = 4.038f, FB_KT = 0.14f, FB_KW = 0.13f;
 constexpr float SQRT2 = 1.41421356f;
 // Hardware-measured JP-08 VCO-1 noise color by OSC1 RANGE (64' white -> 8' pink -> 2' red), note-independent.
 struct NoiseSpec {
@@ -214,6 +214,8 @@ Engine::Engine()
     }
     for (int p = 0; p < NPART; p++)
         parts[p].nzSeed = 0x1234567u + 7919u * (uint32_t)p;
+    parts[UPPER].lfoNzSeed = 0x6C666F31u;
+    parts[LOWER].lfoNzSeed = 0x6C666F31u + 7919u;
     for (int i = 0; i < NPATTERN; i++)
         patternInit(pats[i]);
     seqRebuild();
@@ -237,6 +239,10 @@ void Engine::prepare(double sampleRate)
     std::fill(holdKeys, holdKeys + 128, false);
     for (auto &ps : parts) {
         ps.lfoPh = ps.lfoHeld = ps.lfoOut = ps.lfoFade = ps.noise = 0.0f;
+        ps.noisePrev = ps.noiseFast = ps.lfoLp = ps.rndLp = 0.0f;
+        std::memset(ps.lfoFastBuf, 0, sizeof ps.lfoFastBuf);
+        std::memset(ps.lfoSlowBuf, 0, sizeof ps.lfoSlowBuf);
+        std::memset(ps.lfoSinBuf, 0, sizeof ps.lfoSinBuf);
         ps.nzLp = ps.nzLp2 = 0.0f;
         ps.resS = -1.0f;
         ps.nHeld = 0;
@@ -1026,6 +1032,7 @@ void Engine::startVoice(Voice &v, int part, int key, int note, int vel, int uniI
     if (v.st2 == ES_IDLE) {
         v.env1 = v.env2 = 0.0f;
         v.hpLow = 0.0f;
+        v.prevG = -1.0f;
         v.body = {};
         v.smInit = false;                        // a silent voice skips the ramp
     }
@@ -1100,6 +1107,7 @@ void Engine::panic()
         v.groupId = 0;
         v.fade = 1.0f;
         v.hpLow = 0.0f;
+        v.prevG = -1.0f;
         v.f[0] = v.f[1] = v.f[2] = v.f[3] = v.y4 = 0.0f;
         v.os1 = {};
         v.os2 = {};
@@ -1313,34 +1321,74 @@ void Engine::lfoChunk(int part)
 {
     PartState &ps = parts[part];
     const int16_t *Q = P + part * NPATCH;
-    const float dt = (float)CH / sr;
-    ps.lfoPh += knotsLut<T_LFO_HZ, true>(Q[LFO_RATE]) * dt;
-    if (ps.lfoPh >= 1.0f) {
-        ps.lfoPh -= std::floor(ps.lfoPh);
-        ps.lfoHeld = rndF(rnd);
-    }
-    const float ph = ps.lfoPh;
-    float y;
-    switch (Q[LFO_WAVE]) {
-    case LW_TRI: y = 1.0f - 4.0f * std::fabs(ph - 0.5f); break;
-    case LW_SAW: y = 1.0f - 2.0f * ph; break;
-    case LW_SQUARE: y = ph < 0.5f ? 1.0f : -1.0f; break;
-    case LW_RANDOM: y = ps.lfoHeld; break;
-    case LW_NOISE: {
-        // Hardware-measured JP-08 LFO NOISE: smooth ~25 Hz filtered noise scaled linearly by LFO RATE.
+    const int wave = Q[LFO_WAVE];
+    const float dt = (float)CH / sr, dt1 = 1.0f / sr;
+    const float inc = knotsLut<T_LFO_HZ, true>(Q[LFO_RATE]) * dt1;
+    // Hardware-measured JP-08 ~950 Hz CV-bus edge pole on periodic LFO shapes and ~450 Hz S&H buffer pole.
+    const float kCv = 1.0f - std::exp(-2.0f * PI * 950.0f * dt1);
+    const float kRnd = 1.0f - std::exp(-2.0f * PI * 450.0f * dt1);
+    const float kDelay = 1.0f - std::exp(-dt1 / knotsLut<T_LFO_DELAY, true>(Q[LFO_DELAY]));
+    const float rate01 = (float)Q[LFO_RATE] * (1.0f / 255.0f);
+    const float kNzFast = 1.0f - std::exp(-2.0f * PI * 140.0f * dt1);
+    const float gNzFast = 0.64f * std::sqrt(2.0f / kNzFast - 1.0f) * (0.065f + 0.935f * std::sqrt(rate01));
+    float nzSlow = ps.noisePrev, nzSlowStep = 0.0f;
+    if (wave == LW_NOISE) {
+        // VCA tremolo and editor metering keep the ~25 Hz smooth tap; VCO and VCF use the ~140 Hz CV bus.
         const float k = 1.0f - std::exp(-2.0f * PI * 25.0f * dt);
         const float gain = 0.295f * std::sqrt(2.0f / k - 1.0f);
         ps.noise = flushDn(ps.noise + k * (rndF(rnd) - ps.noise));
-        const float rateScale = 0.065f + 0.935f * (float)Q[LFO_RATE] * (1.0f / 255.0f);
-        y = clampf(ps.noise * gain * rateScale, -1.0f, 1.0f);
-        break;
+        const float nzTarget = clampf(ps.noise * gain * (0.065f + 0.935f * rate01), -1.0f, 1.0f);
+        nzSlowStep = (nzTarget - nzSlow) * (1.0f / (float)CH);
+        ps.noisePrev = nzTarget;
     }
-    default: y = sinTurn(ph);
-    }
-    // DELAY TIME: hardware-calibrated JP-08 fade-in, flat at zero, then quadratic rise.
-    ps.lfoFade = 1.0f - (1.0f - ps.lfoFade) * std::exp(-dt / knotsLut<T_LFO_DELAY, true>(Q[LFO_DELAY]));
-    const float in = maxf(5.0f * ps.lfoFade - 4.0f, 0.0f);
-    ps.lfoOut = y * in * in;
+    int s = 0;
+    std::generate_n(ps.lfoFastBuf, CH, [&] {
+        const float p0 = ps.lfoPh;
+        float p1 = p0 + inc;
+        const bool wrapped = p1 >= 1.0f;
+        if (wrapped) {
+            p1 -= fastFloorF(p1);
+            ps.lfoHeld = rndF(rnd);
+        }
+        ps.lfoPh = p1;
+        const float sine = sinTurn(p1);
+        float per = sine;
+        if (wave == LW_TRI)
+            per = 1.0f - 4.0f * std::fabs(p1 - 0.5f);
+        if (wave == LW_SAW) {
+            per = 1.0f - (p0 + p1);
+            if (wrapped && inc > 1e-12f)
+                per = (p1 * (1.0f - p1) - (1.0f - p0) * p0) / inc;
+        }
+        if (wave == LW_SQUARE) {
+            per = p1 < 0.5f ? 1.0f : -1.0f;
+            if (!wrapped && p0 < 0.5f && p1 >= 0.5f && inc > 1e-12f)
+                per = (1.0f - p0 - p1) / inc;
+            if (wrapped && p0 >= 0.5f && inc > 1e-12f)
+                per = (p0 + p1 - 1.0f) / inc;
+        }
+        ps.lfoLp = flushDn(ps.lfoLp + kCv * (per - ps.lfoLp));
+        ps.rndLp = flushDn(ps.rndLp + kRnd * (ps.lfoHeld - ps.rndLp));
+        ps.noiseFast = flushDn(ps.noiseFast + kNzFast * (rndF(ps.lfoNzSeed) - ps.noiseFast));
+        float fast = ps.lfoLp;
+        if (wave == LW_RANDOM)
+            fast = ps.rndLp;
+        if (wave == LW_NOISE)
+            fast = 1.15f * softT(ps.noiseFast * gNzFast * (1.0f / 1.15f));
+        float slow = fast;
+        if (wave == LW_NOISE) {
+            nzSlow += nzSlowStep;
+            slow = nzSlow;
+        }
+        ps.lfoFade = 1.0f - (1.0f - ps.lfoFade) * (1.0f - kDelay);
+        const float fadeIn = maxf(5.0f * ps.lfoFade - 4.0f, 0.0f);
+        const float fade = fadeIn * fadeIn;
+        const int idx = s++;
+        ps.lfoSinBuf[idx] = sine;
+        ps.lfoSlowBuf[idx] = slow * fade;
+        return fast * fade;
+    });
+    ps.lfoOut = ps.lfoSlowBuf[CH - 1];
 }
 
 /* --------------------------------------------------------------- the voice --- */
@@ -1364,8 +1412,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     }
     v.drift += (v.driftTo - v.drift) * (1.0f - std::exp(-dt / 0.4f));
 
-    // modS: the mod wheel's vibrato.
-    const float lfo = ps.lfoOut;
+    // modS: the mod wheel's vibrato (applied per-sample via SM_MODW and lfoSinBuf).
     const int dst = Q[OSC_MOD_DST];
     const bool to1 = dst != MD_VCO2, to2 = dst != MD_VCO1;
     const float key = (float)v.pitch + 12.0f * (float)P[perfParam(OCTAVE)] + (float)P[perfParam(TRANSPOSE)];
@@ -1384,20 +1431,18 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const int clampedNote = std::clamp(v.note, 0, 127);
     const float microCents = masterTuneCents + tuningCents[clampedNote];
     const float mpeBendOffset = mpeOn ? (v.mpeBend * mpeBendSemi) : 0.0f;
-    const float base = key + bendS * bendRange + mpeBendOffset +
-                       (det + cardPitch + microCents) * 0.01f +
-                       modS * 0.5f * sinTurn(ps.lfoPh);
-    const float lfoSemis = poly(LFO_PITCH_POLY, Q[OSC_LFO_MOD]) * 12.0f * lfo;
+    const float base = key + bendS * bendRange + mpeBendOffset + (det + cardPitch + microCents) * 0.01f;
+    const float lfoPitchOct = poly(LFO_PITCH_POLY, Q[OSC_LFO_MOD]);
     const float pol1 = ps.pol1S;
     const float envSemis = poly(ENV_PITCH_POLY, Q[OSC_ENV_MOD]) * 12.0f * pol1;
     const float tuneHz = (float)P[perfParam(MASTER_TUNE)];
     // Hardware-measured JP-08 VCO-2 fine tune: 0-cent deadband across 120..135, exact 0.5 ct/step outside (-60..+60 ct).
     const int tuneRaw = Q[OSC2_TUNE];
     const float tune2 = (float)(std::min(tuneRaw - 120, 0) + std::max(tuneRaw - 135, 0)) * 0.005f;
-    const float hz1 = tuneHz * fexp2((base + differential + 12.0f * (float)(Q[OSC1_RANGE] - 3) + (to1 ? lfoSemis : 0.0f) - 69.0f) / 12.0f);
+    const float hz1 = tuneHz * fexp2((base + differential + 12.0f * (float)(Q[OSC1_RANGE] - 3) - 69.0f) / 12.0f);
     const bool low = Q[OSC2_WAVE] >= W2_LO_SINE;
     // Hardware-measured JP-08 LOW FREQ range: 1.02 Hz at -36 st up to ~32.6 Hz at +24 st, without key follow.
-    const float semis2 = (float)osc2Semitones(Q[OSC2_RANGE]) + tune2 + (to2 ? lfoSemis : 0.0f);
+    const float semis2 = (float)osc2Semitones(Q[OSC2_RANGE]) + tune2;
     const float hz2 = (low ? 1.02f : tuneHz) * fexp2((low ? semis2 + 36.0f : base - differential + semis2 - 69.0f) / 12.0f);
     // A voice keeps its oversampling until its next note, so a QUALITY switch does not glitch it.
     if (!v.smInit) {
@@ -1416,7 +1461,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const float slideExpr = mpeOn ? v.mpeSlide : 0.0f;
     const float uBase = ps.cutS + 0.105f + minf((1.0f - res) * 0.5f, 0.075f) +
                         1.2f * (float)Q[KEY_FOLLOW] * (1.0f / 255.0f) * (key - 60.0f) / 12.0f +
-                        ps.fltLfoS * lfo + atExpr * 1.6f + slideExpr * 2.2f;
+                        atExpr * 1.6f + slideExpr * 2.2f;
     const bool fromEnv1 = Q[ENV_MOD_SRC] == ES_ENV1;
     const float envOct = ps.envS * (fromEnv1 ? pol1 : 1.0f);
 
@@ -1438,10 +1483,13 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     const float hpG = std::tan(minf(PI * ps.hpfS / fos, 1.414f));
     tgt[SM_HPF] = hpG / (1.0f + hpG);
     const int src = Q[PWM_SRC];
-    tgt[SM_PWM] = 1.19f * (float)Q[PWM] * (1.0f / 255.0f) * (src == PS_LFO ? 0.5f + 0.5f * lfo : 1.0f);
-    const float trem = ps.tremS;
-    tgt[SM_LEVEL] = ps.ampS * (1.0f - trem * 0.5f * (1.0f - ps.lfoOut)) * v.vel *
+    tgt[SM_PWM] = 1.19f * (float)Q[PWM] * (1.0f / 255.0f);
+    tgt[SM_LEVEL] = ps.ampS * v.vel *
                     uniGain(v.uniCount, P[perfParam(UNISON_POLY)] != 0) * (1.0f + 0.046f * trim(5));
+    tgt[SM_FLTLFO] = ps.fltLfoS;
+    tgt[SM_TREM] = ps.tremS;
+    tgt[SM_OSCLFO] = lfoPitchOct;
+    tgt[SM_MODW] = modS * (0.5f / 12.0f);
     if (analog)
         tgt[SM_PWM] = clampf(tgt[SM_PWM] + 0.01f * trim(6), 0.0f, 1.2f);
     const float placement = analog ? openam_unison::pan(v.uniIdx, v.uniCount) : uniPan(v.uniIdx, v.uniCount);
@@ -1470,7 +1518,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
     // On JP-08 hardware, VCO-2 hard sync is inactive while VCO-1 is set to NOISE. The square is a 48.5% pulse.
     const bool noise1 = w1 == W1_NOISE, sync = Q[OSC2_SYNC] != 0 && !noise1;
     if (analog || std::fabs(v.body.gain) > 1e-5f) {
-        const float pitch1 = base + 12.0f * (float)(Q[OSC1_RANGE] - 3) + (to1 ? lfoSemis : 0.0f);
+        const float pitch1 = base + 12.0f * (float)(Q[OSC1_RANGE] - 3);
         const auto focus = openam_unison::Focus::forPair(pitch1, base + semis2, ps.mix1S, ps.mix2S, unison.body);
         const float rootHz = tuneHz * fexp2((focus.pitch - det * 0.01f - 69.0f) / 12.0f);
         const bool bypass = !analog || low || sync || noise1 || Q[OSC1_XMOD] || Q[OSC_ENV_MOD];
@@ -1478,8 +1526,9 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
                     v.smInit ? 1.0f / (0.004f * sr) : 1.0f);
     }
     const bool shapeBody = v.body.target != 0.0f || std::fabs(v.body.gain) > 1e-5f;
-    // Uncompensated exponential FM matching JP-08 hardware (+75..+368 ct on Sine across CC 18 = 32..70).
-    const float xmod = 2.84f * (w2 == W2_SINE ? 0.854f : 1.0f) * (float)Q[OSC1_XMOD] * (1.0f / 255.0f);
+    // Hardware-measured JP-08 Cross-Mod: bipolar +/-2.43 oct on Sine vs unipolar 0..+6.13 / +6.38 oct on Saw and Pulse.
+    static constexpr float XMOD_OCT[3] = {2.42536f, 6.130f, 6.384f};
+    const float xmod = XMOD_OCT[w2] * (float)Q[OSC1_XMOD] * (1.0f / 255.0f);
     const bool pulse1 = w1 == W1_PULSE, pulse2 = w2 == W2_PULSE;
     static const Shape SHAPE1[NOSC1WAVE] = {SH_SINE, SH_TRI, SH_SAW, SH_PULSE, SH_PULSE, SH_SAW};
     static const Shape SHAPE2[3] = {SH_SINE, SH_SAW, SH_PULSE};
@@ -1539,7 +1588,8 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
         // Hardware-calibrated JP-08 VCA curve on ENV-2 with C1 cubic tail below e2 = 0.143299.
         const float rawVca = (e2 >= 0.143299f) ? (0.9037f * e2 * e2 * e2 + 0.2807f * e2 * e2 + 0.2510f * e2 - 0.02590f)
                                                : (6.284036f * e2 * e2 * e2);
-        float vca = rawVca * (1.0f / 1.064175f) * cur[SM_LEVEL];
+        const float tremGain = 1.0f - cur[SM_TREM] * 0.5f * (1.0f - ps.lfoSlowBuf[s]);
+        float vca = rawVca * (1.0f / 1.064175f) * cur[SM_LEVEL] * tremGain;
         if (v.join < 1.0f) {
             v.join = minf(1.0f, v.join + steal);
             vca *= v.join * v.join * (3.0f - 2.0f * v.join);
@@ -1565,14 +1615,23 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
             vca *= f * f * (3.0f - 2.0f * f);
         }
 
-        const float penv = envSemis * e1 * (1.0f / 12.0f);
+        const float lfoF = ps.lfoFastBuf[s];
+        const float modOct = cur[SM_MODW] * ps.lfoSinBuf[s];
+        const float penv = Q[OSC_ENV_MOD] > 0 ? envSemis * e1 * (1.0f / 12.0f) : 0.0f;
+        const float lfoModOct = cur[SM_OSCLFO] * lfoF;
+        const float oct1 = modOct + (to1 ? lfoModOct + penv : 0.0f);
+        const float mod2 = low ? 0.0f : modOct;
+        const float env2 = low ? 0.0f : penv;
+        const float oct2 = mod2 + (to2 ? lfoModOct + env2 : 0.0f);
         float inc1 = cur[SM_INC1], inc2 = cur[SM_INC2];
-        if (Q[OSC_ENV_MOD] > 0) {
-            const float bent = fexp2(penv);
-            inc1 *= to1 ? bent : 1.0f;
-            inc2 *= to2 && !low ? bent : 1.0f;
-        }
-        const float pw = 0.5f * (0.97f - 0.9f * cur[SM_PWM] * (src == PS_ENV1 ? pol1 * e1 : 1.0f));
+        if (oct1 != 0.0f)
+            inc1 *= fexp2(oct1);
+        if (oct2 != 0.0f)
+            inc2 *= fexp2(oct2);
+        float pwmMod = src == PS_ENV1 ? pol1 * e1 : 1.0f;
+        if (src == PS_LFO)
+            pwmMod = 0.5f + 0.5f * lfoF;
+        const float pw = 0.5f * (0.97f - 0.9f * cur[SM_PWM] * pwmMod);
         if (pulse1)
             wv1.set(SH_PULSE, pw);
         if (pulse2)
@@ -1582,7 +1641,7 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
         const float uEnv = (fromEnv1 ? e1 : e2) * (1.0f / 0.87f);
         const float vcfEnv = (uEnv >= 0.236f) ? ((uEnv - 0.118f) * (0.87f / 0.882f))
                                               : (uEnv * uEnv * (0.87f / (4.0f * 0.118f * 0.882f)));
-        float uc = cur[SM_U] + envOct * vcfEnv;
+        float uc = cur[SM_U] + cur[SM_FLTLFO] * lfoF + envOct * vcfEnv;
         if (uc > 11.0f)
             uc = 11.0f + 0.001f * (uc - 11.0f);
         const float cx = clampf((uc + 3.0f) * 16.0f, 0.0f, (float)(CUT_N - 2) - 0.001f);
@@ -1593,28 +1652,40 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
             v.lastWc = wc;
             v.lastG = std::tan(wc);
         }
-        const float G = v.lastG, inv1pG = 1.0f / (1.0f + G), g = G * inv1pG;
-        const float g2 = g * g, g3 = g2 * g, g4 = g2 * g2;
-        const float k = cur[SM_K], hp = cur[SM_HPF];
-        const float invLin = 1.0f / (1.0f + k * g4);
+        const float G = v.lastG;
+        const float gStart = v.prevG < 0.0f ? G : v.prevG;
+        const float gStep = (G - gStart) * (1.0f / (float)os);
+        v.prevG = G;
+        float gSub = gStart;
+        const float hzSq = hz * hz;
+        const float k = cur[SM_K] * (hzSq / (hzSq + 28.0f)), hp = cur[SM_HPF];
         float yos[4];
         for (int q = 0; q < os; q++) {
+            gSub += gStep;
+            const float inv1pG = 1.0f / (1.0f + gSub), g = gSub * inv1pG;
+            const float g2 = g * g, g3 = g2 * g, g4 = g2 * g2;
+            const float invLin = 1.0f / (1.0f + k * g4);
             // CROSS MOD: VCO-2's last value modulates VCO-1's frequency. SYNC: VCO-1 resets VCO-2.
             int wr1, wr2;
             float wd1 = 0.0f, wd2 = 0.0f;
             float i1 = minf(inc1, 0.45f);
-            if (xmod > 0.0f)
-                i1 = minf(inc1 * fexp2(xmod * v.o2now), 0.45f);
+            if (xmod > 0.0f) {
+                float xmTap = v.o2.ph;
+                if (w2 == W2_SINE)
+                    xmTap = sinTurn(v.o2.ph);
+                if (w2 == W2_PULSE)
+                    xmTap = v.o2.ph < wv2.pw ? 1.0f : -0.0115f;
+                i1 = minf(inc1 * fexp2(xmod * xmTap), 0.45f);
+            }
             float o1 = v.o1.tick(tab, wv1, i1, -1.0f, wr1, wd1);
             const float o2 = v.o2.tick(tab, wv2, minf(inc2, 0.45f), sync && wr1 ? wd1 : -1.0f, wr2, wd2);
-            v.o2now = wv2.at(v.o2.ph);
             if (noise1)
                 o1 = nzBuf[s * nzOs + (q * nzOs) / os];
             const float mix = cur[SM_G1] * o1 + cur[SM_G2] * o2;
             const float hpV = (mix - v.hpLow) * hp;
             const float hpLp = v.hpLow + hpV;
             v.hpLow = hpLp + hpV;
-            // Zero-delay-feedback (TPT) 4-pole ladder with cubic input saturation (Newton-Raphson solved).
+            // Zero-delay-feedback (TPT) 4-pole ladder with BA662 feedback knee and cubic input saturation.
             const float xin = (mix - hpLp) * DRIVE + 2e-5f * rndF(v.seed);
             float u = 0.0f;
             if (k < 1e-5f) {
@@ -1622,24 +1693,25 @@ void Engine::voiceChunk(Voice &v, float *outL, float *outR)
                 u = zc - (4.0f / 27.0f) * zc * zc * zc;
             } else {
                 const float S = (g3 * v.f[0] + g2 * v.f[1] + g * v.f[2] + v.f[3]) * inv1pG;
-                float y4 = (g4 * xin + S) * invLin;
-                bool solved = false;
+                float y4 = std::fabs(k * v.y4) > FB_KT ? v.y4 : (g4 * xin + S) * invLin;
                 for (int it = 0; it < 3; it++) {
-                    const float z = xin - k * y4;
-                    const float zc = clampf(z, -1.5f, 1.5f);
-                    const float uCur = zc - (4.0f / 27.0f) * zc * zc * zc;
-                    const float err = g4 * uCur + S - y4;
-                    if (std::fabs(err) < 1e-5f) {
-                        u = uCur;
-                        solved = true;
-                        break;
+                    const float ky = k * y4, aky = std::fabs(ky);
+                    float fb = ky, dFb = k;
+                    if (aky > FB_KT) {
+                        const float x = minf((aky - FB_KT) * (1.0f / FB_KW), 3.0f);
+                        const float x2 = x * x, den = 1.0f / (27.0f + 9.0f * x2);
+                        const float sat = FB_KT + FB_KW * (x * (27.0f + x2) * den);
+                        fb = ky >= 0.0f ? sat : -sat;
+                        dFb = k * 9.0f * (9.0f - x2) * (9.0f - x2) * den * den;
                     }
-                    const float du = std::fabs(z) < 1.5f ? (1.0f - (4.0f / 9.0f) * zc * zc) : 0.0f;
-                    y4 -= err / (-k * du * g4 - 1.0f);
-                }
-                if (!solved) {
-                    const float zc = clampf(xin - k * y4, -1.5f, 1.5f);
+                    const float z = xin - fb;
+                    const float zc = clampf(z, -1.5f, 1.5f);
                     u = zc - (4.0f / 27.0f) * zc * zc * zc;
+                    const float err = g4 * u + S - y4;
+                    if (std::fabs(err) < 1e-5f || it == 2)
+                        break;
+                    const float du = std::fabs(z) < 1.5f ? (1.0f - (4.0f / 9.0f) * zc * zc) : 0.0f;
+                    y4 -= err / (-dFb * du * g4 - 1.0f);
                 }
             }
             float y2 = 0.0f;

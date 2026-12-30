@@ -3,6 +3,11 @@
 The newest first. To release a new version: raise the number in VERSION, put its notes here under
 "## <the new number>", and push a tag `v<the new number>` to run the GitHub release workflow.
 
+## 0.5.13
+- Hardware-calibrated fast LFO modulation (`37.35 Hz`), resonant `IR3109` zap sweeps, and `VCO-2 -> VCO-1` Cross-Mod against physical JP-08 hardware across a 60-case dynamic benchmark suite.
+- LFO bus: upgraded VCO pitch, Mod Wheel, VCF cutoff, PWM, VCA tremolo, and `LFO DELAY` to per-sample modulation with analytical sub-sample `SAW`/`SQUARE` edge integration, a `~950 Hz` periodic CV pole, a `~450 Hz` `RANDOM` S&H pole, dual-path `LFO = NOISE` (`~140 Hz` VCO/VCF CV bus alongside the `~25 Hz` VCA/meter tap), and `-37 dB` `AMP LFO MOD = 3` gating depth.
+- Oscillators and VCF: calibrated unipolar `SAW` (`0..+6.13` oct) and `PULSE` (`0..+6.38` oct) `VCO-2 -> VCO-1` Cross-Mod alongside bipolar `SINE`, added `BA662` feedback diode saturation (`k * y4`) with `5.3 Hz` low-frequency resonance coupling, and interpolated `G` across `2x`/`4x` oversampled ladder substeps.
+
 ## 0.5.12
 - Package Standalone alongside VST3/AU across Windows, macOS Universal, and Linux release archives.
 

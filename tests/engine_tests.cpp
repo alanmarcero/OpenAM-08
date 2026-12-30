@@ -1495,6 +1495,49 @@ int main(int argc, char **argv)
         CHECK(std::fabs(cents) < 1.0f, "AM08-002 PORTA TIME 255 at 192 kHz: the glide ends %.2f cents from C5", cents);
     }
 
+    // AM08-017: JP-08 LFO SAW is a falling ramp (+1 to -1) and LFO NOISE drives the ~140 Hz VCF CV bus.
+    {
+        Engine &saw = *fresh(SR, testPatch({{OSC1_WAVE, W1_SINE}, {MIX, 0}, {LFO_WAVE, LW_SAW}, {LFO_RATE, 92},
+                                            {LFO_DELAY, 0}, {OSC_LFO_MOD, 200}, {OSC_MOD_DST, MD_VCO1}}));
+        saw.setVintageDriftScale(0.0f);
+        saw.setParam(perfParam(CHORUS), CH_OFF);
+        saw.noteOn(69, 100);
+        play(saw, SR, 0.05f);
+        const float earlyHz = pitchOf(saw, SR);
+        const float lateHz = pitchOf(saw, SR);
+        CHECK(earlyHz > lateHz * 1.15f, "AM08-017 falling LFO SAW pitch: early=%.1f Hz late=%.1f Hz", earlyHz, lateHz);
+
+        auto vcfNoiseRms = [SR](int modDepth) {
+            Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_SAW}, {MIX, 0}, {CUTOFF, 76}, {RESO, 196},
+                                              {SLOPE, SL_24}, {LFO_WAVE, LW_NOISE}, {LFO_RATE, 255},
+                                              {LFO_DELAY, 0}, {FLT_LFO_MOD, modDepth}, {ENV2_A, 0}, {ENV2_S, 255}}));
+            e.setParam(perfParam(CHORUS), CH_OFF);
+            e.noteOn(60, 100);
+            play(e, SR, 0.10f);
+            return play(e, SR, 0.60f).rms;
+        };
+        const float rmsOff = vcfNoiseRms(0), rmsOn = vcfNoiseRms(255);
+        CHECK(rmsOn > rmsOff * 3.0f, "AM08-017 VCF LFO NOISE sweep RMS: off=%.4f on=%.4f", rmsOff, rmsOn);
+    }
+
+    // AM08-018: JP-08 VCO-2 -> VCO-1 Cross-Mod is unipolar upward on SAW and PULSE vs bipolar on SINE.
+    {
+        auto xmodMeanHz = [SR](int w2) {
+            Engine &e = *fresh(SR, testPatch({{OSC1_WAVE, W1_SINE}, {OSC2_WAVE, w2}, {OSC2_RANGE, 0},
+                                              {OSC1_XMOD, 96}, {MIX, 0}}));
+            e.setVintageDriftScale(0.0f);
+            e.setParam(perfParam(CHORUS), CH_OFF);
+            e.noteOn(69, 100);
+            play(e, SR, 0.05f);
+            return pitchOf(e, SR);
+        };
+        const float hzSine = xmodMeanHz(W2_LO_SINE);
+        const float hzSaw = xmodMeanHz(W2_LO_SAW);
+        const float hzPulse = xmodMeanHz(W2_LO_PULSE);
+        CHECK(hzSine < 540.0f && hzSaw > 880.0f && hzPulse > 950.0f,
+              "AM08-018 XMOD polarity: sine=%.1f Hz saw=%.1f Hz pulse=%.1f Hz", hzSine, hzSaw, hzPulse);
+    }
+
     if (fails == 0)
         std::printf("all engine tests passed\n");
     return fails == 0 ? 0 : 1;

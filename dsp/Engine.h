@@ -77,7 +77,8 @@ public:
 private:
     enum { ES_IDLE, ES_ATT, ES_DEC, ES_REL };
     // Per-chunk values that a voice ramps across the chunk.
-    enum { SM_INC1, SM_INC2, SM_G1, SM_G2, SM_U, SM_K, SM_COMP, SM_SLOPE, SM_HPF, SM_PWM, SM_LEVEL, SM_PANL, SM_PANR, NSM };
+    enum { SM_INC1, SM_INC2, SM_G1, SM_G2, SM_U, SM_K, SM_COMP, SM_SLOPE, SM_HPF, SM_PWM, SM_LEVEL, SM_PANL, SM_PANR,
+           SM_FLTLFO, SM_TREM, SM_OSCLFO, SM_MODW, NSM };
     struct Voice {
         int part = UPPER, key = -1, note = -1;       // key: a MIDI key, K_LINE or K_STACK; -1 when free
         bool gate = false, used = false;
@@ -92,12 +93,11 @@ private:
         openam_unison::Transition transition;
         float join = 1.0f;
         uint64_t idleSamples = 0;
-        float o2now = 0.0f;                          // VCO-2's last value, for CROSS MOD
         // Double: in float, a step under half a float step rounds to zero, and the longest times stall.
         double env1 = 0.0, env2 = 0.0;
         uint8_t st1 = ES_IDLE, st2 = ES_IDLE;
         float hpLow = 0.0f, f[4] = {}, y4 = 0.0f;    // hpLow: the HPF's low-pass state
-        float lastWc = -1.0f, lastG = 0.0f;
+        float lastWc = -1.0f, lastG = 0.0f, prevG = -1.0f;
         HalfBand os1, os2;
         float sm[NSM] = {};
         bool smInit = false;
@@ -124,8 +124,9 @@ private:
     };
     struct PartState {
         float lfoPh = 0.0f, lfoHeld = 0.0f, lfoOut = 0.0f, lfoFade = 0.0f;   // lfoFade: the DELAY TIME fade-in
-        float noise = 0.0f;                                                  // smoothed LFO NOISE state
-        uint32_t nzSeed = 1u;
+        float noise = 0.0f, noisePrev = 0.0f, noiseFast = 0.0f, lfoLp = 0.0f, rndLp = 0.0f;
+        float lfoFastBuf[CH] = {}, lfoSlowBuf[CH] = {}, lfoSinBuf[CH] = {};
+        uint32_t nzSeed = 1u, lfoNzSeed = 1u;
         float nzLp = 0.0f, nzLp2 = 0.0f;                                     // shared VCO-1 noise generator state
         // The smoothed knobs (see chunk()). resS -1 makes the next chunk snap them.
         float cutS = 0.0f, resS = -1.0f, envS = 0.0f, hpfS = 0.0f, ampS = 0.0f, mix1S = 0.0f, mix2S = 0.0f;
