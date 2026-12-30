@@ -1203,10 +1203,10 @@ void Am08Processor::handleMidi(const juce::MidiMessage &m, bool ccConsumed)
         sendParams();
         return;
     }
-    if (cc == 0) { bankMsb = val; return; }
-    if (cc == 32) { bankLsb = val; return; }
     if (ccConsumed)
         return;
+    if (cc == 0) { bankMsb = val; return; }
+    if (cc == 32) { bankLsb = val; return; }
 
     if (cc == 64) {
         const bool down = audioRt_.sustainInverted ? (val < 64) : (val >= 64);
@@ -1468,7 +1468,8 @@ void Am08Processor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuf
         bool ccConsumed = false;
         if (m.isController()) {
             const int ccNum = m.getControllerNumber();
-            if (ccNum != 120 && ccNum != 121 && ccNum != 123 && ccNum != 0 && ccNum != 32) {
+            const bool allowBankCc = (ccNum != 0 && ccNum != 32) || midiCc.isLearning() || midiCc.hasMapping(ccNum);
+            if (ccNum != 120 && ccNum != 121 && ccNum != 123 && allowBankCc) {
                 ccConsumed = midiCc.applyCc(ccNum, m.getControllerValue());
                 if (ccConsumed)
                     sendParams();

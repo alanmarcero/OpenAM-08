@@ -1788,7 +1788,7 @@ void Panel::build()
     const char *const SOFT_KEYS[7] = {"BANK \xe2\x88\x92", "BANK +", "PREV", "NEXT", "WRITE", "IMPORT", "MENU"};
     for (int i = 0; i < 7; i++)
         text(juce::CharPointer_UTF8(SOFT_KEYS[i]), soft(i).getCentreX(), HINT);
-    key(soft(0), [this] {
+    auto *bankPrev = static_cast<Key *>(key(soft(0), [this] {
         if (seqMode) {
             proc.setValue(perfParam(SEQ_PATTERN), (proc.value(perfParam(SEQ_PATTERN)) + NPATTERN - 1) % NPATTERN);
             return;
@@ -1796,8 +1796,8 @@ void Panel::build()
         const int banks = (proc.programCount() + 7) / 8;
         bank = (bank + banks - 1) % banks;
         message("BANK " + juce::String(bank + 1));
-    }, nullptr);
-    key(soft(1), [this] {
+    }, nullptr));
+    auto *bankNext = static_cast<Key *>(key(soft(1), [this] {
         if (seqMode) {
             proc.setValue(perfParam(SEQ_PATTERN), (proc.value(perfParam(SEQ_PATTERN)) + 1) % NPATTERN);
             return;
@@ -1805,7 +1805,11 @@ void Panel::build()
         const int banks = (proc.programCount() + 7) / 8;
         bank = (bank + 1) % banks;
         message("BANK " + juce::String(bank + 1));
-    }, nullptr);
+    }, nullptr));
+    bankPrev->onMenu = bankNext->onMenu = [this](juce::Component &c) {
+        if (seqMode)
+            proc.midiCc.showMenu(proc.param(perfParam(SEQ_PATTERN))->paramID, c);
+    };
     auto *prev = (Key *)key(soft(2), [this] { stepPatch(-1); }, nullptr);
     auto *next = (Key *)key(soft(3), [this] { stepPatch(1); }, nullptr);
     prev->repeats = next->repeats = true;
@@ -2150,7 +2154,8 @@ void Am08Editor::updateHoverInfo()
     if (!hoverBar_.isVisible())
         return;
     if (proc.midiCc.isLearning()) {
-        hoverBar_.setInfo(proc.midiCc.learningParamId(), "", -1, false, true, "Move any MIDI CC knob/slider to bind...");
+        hoverBar_.setInfo(proc.midiCc.learningDisplayName(), "", -1, false, true,
+                          "Listening for incoming MIDI CC (Esc or click banner to cancel)");
         return;
     }
     auto *under = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
@@ -2183,6 +2188,7 @@ bool Am08Editor::keyPressed(const juce::KeyPress &key)
     if (dynamic_cast<juce::TextEditor *>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
         return false;
     if (key == juce::KeyPress::escapeKey) {
+        if (proc.midiCc.isLearning()) { proc.midiCc.cancelLearn(); return true; }
         if (browser_ != nullptr && browser_->isVisible()) { browser_->setVisible(false); return true; }
         if (settings_ != nullptr && settings_->isVisible()) { settings_->setVisible(false); return true; }
         panel.cancelPerformanceDrag();
